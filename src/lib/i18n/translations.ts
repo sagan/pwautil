@@ -144,10 +144,13 @@ export const translations: Record<Locale, Record<string, string>> = {
 
     // Tool: Hash Generator
     'tool.hash-generator.name': '哈希与 HMAC 计算',
-    'tool.hash-generator.desc': '基于 Web Crypto API 计算 SHA-1 / SHA-256 / SHA-384 / SHA-512 及 HMAC',
+    'tool.hash-generator.desc': '计算 CRC32 / MD5 / SHA-1 / SHA-256 / SHA-384 / SHA-512 哈希及 HMAC',
     'hash.hmacKey': 'HMAC 密钥（留空则计算普通哈希）',
     'hash.uppercase': '大写输出',
-    'hash.placeholder': '输入要计算哈希的文本...',
+    'hash.placeholder': '输入要计算哈希的文本，或选择/拖拽文件...',
+    'hash.selectFile': '选择文件',
+    'hash.clearFile': '清除文件',
+    'hash.fileInput': '文件输入',
 
     // Tool: Timestamp
     'tool.timestamp.name': '时间戳转换',
@@ -462,10 +465,13 @@ export const translations: Record<Locale, Record<string, string>> = {
 
     // Tool: Hash Generator
     'tool.hash-generator.name': 'Hash & HMAC Generator',
-    'tool.hash-generator.desc': 'Compute SHA-1, SHA-256, SHA-384, SHA-512 & HMAC via Web Crypto API',
+    'tool.hash-generator.desc': 'Compute CRC32, MD5, SHA-1, SHA-256, SHA-384, SHA-512 hashes & HMAC',
     'hash.hmacKey': 'HMAC Secret Key (leave blank for standard hash)',
     'hash.uppercase': 'Uppercase',
-    'hash.placeholder': 'Enter text to hash...',
+    'hash.placeholder': 'Enter text to hash, or select/drop a file...',
+    'hash.selectFile': 'Select File',
+    'hash.clearFile': 'Clear File',
+    'hash.fileInput': 'File Input',
 
     // Tool: Timestamp
     'tool.timestamp.name': 'Timestamp Converter',

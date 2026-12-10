@@ -265,13 +265,6 @@
         </button>
       {/if}
 
-      {#if pwaStore.canInstall}
-        <button type="button" class="btn btn-sm btn-primary" onclick={() => pwaStore.promptInstall()}>
-          <Icon name="download" size={14} />
-          <span class="hide-md">{t('pwa.install')}</span>
-        </button>
-      {/if}
-
       <button
         type="button"
         class="btn btn-sm btn-ghost"
@@ -310,8 +303,7 @@
 
   .topbar-inner {
     height: 100%;
-    max-width: 1280px;
-    margin: 0 auto;
+    width: 100%;
     padding: 0 24px;
     display: flex;
     align-items: center;
@@ -515,14 +507,9 @@
 
   .search-wrap {
     position: relative;
-    width: 190px;
+    width: 250px;
     display: flex;
     align-items: center;
-    transition: width 0.18s ease;
-  }
-
-  .search-wrap:focus-within {
-    width: 240px;
   }
 
   .search-wrap :global(.search-icon) {
@@ -659,12 +646,6 @@
     .search-wrap {
       width: 150px;
     }
-    .search-wrap:focus-within {
-      width: 195px;
-    }
-    .hide-md {
-      display: none;
-    }
   }
 
   @media (max-width: 960px) {
@@ -685,8 +666,7 @@
       flex: 1;
       justify-content: flex-end;
     }
-    .search-wrap,
-    .search-wrap:focus-within {
+    .search-wrap {
       flex: 1;
       max-width: 260px;
       width: auto;

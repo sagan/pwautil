@@ -4,6 +4,8 @@
 
 All processing happens locally in your browser. Zero data is ever sent to any server.
 
+Try it at https://pwautil.sagan.me/ .
+
 ## Features
 
 - **100% Client-Side & Privacy-First**: Every tool runs entirely in the browser using native Web APIs (Web Crypto API, HTML5 Canvas, etc.) and local libraries.
@@ -17,25 +19,30 @@ All processing happens locally in your browser. Zero data is ever sent to any se
 ## Included Tools
 
 ### Format & Data
+
 - **Data Format Converter & Validator** (`json-formatter`) — Auto-detect, convert, beautify, minify, and validate **JSON, YAML, TOML, XML, and CSV** with a tree/structure viewer and file drag-and-drop.
 
 ### Encoding & Crypto
+
 - **Base64 Encoder / Decoder** (`base64`) — UTF-8 safe Base64 and URL-Safe Base64 conversion, plus file-to-Data-URL encoding.
 - **URL Codec & Parser** (`url-codec`) — Encode/decode full URIs or components and inspect parsed protocol, host, path, and query parameters.
 - **JWT Decoder** (`jwt-decoder`) — Decode JWT headers and payloads locally with automatic expiration (`exp`, `nbf`, `iat`) status checks.
 - **Hash & HMAC Generator** (`hash-generator`) — Compute SHA-1, SHA-256, SHA-384, SHA-512, and HMAC digests via the Web Crypto API.
 
 ### Text & Dev
+
 - **Regex Tester** (`regex-tester`) — Real-time match highlighting, capture group inspection, replacement preview, and common presets.
 - **Text Diff Checker** (`text-diff`) — Line-by-line text comparison with added/removed highlights and optional whitespace ignoring.
 - **Text Stats & Case Converter** (`text-case`) — Character, word, CJK, line, UTF-8 byte, and estimated token counts, case conversions (`camelCase`, `snake_case`, `kebab-case`, etc.), and line utilities (dedupe, sort, trim).
 
 ### Generators & Time
+
 - **Timestamp Converter** (`timestamp`) — Convert between Unix timestamps (seconds/milliseconds) and Local, UTC, ISO 8601, and relative times.
 - **Password, Key & UUID Generator** (`uuid-password`) — Cryptographically secure password generator with entropy estimation, Base64/Hex secret keys, and bulk UUID v4 generation.
 - **Color Converter & Contrast** (`color-converter`) — Convert between HEX, RGB, and HSL, check WCAG contrast ratios, and generate color shades.
 
 ### Image & Media
+
 - **Image Compressor & Converter** (`image-tools`) — Local Canvas-based image compression, cropping, resizing, rotation/flipping, format conversion, and before/after comparison.
 - **QR Code Generator & Scanner** (`qr-code`) — Generate customizable QR codes (PNG / SVG) and scan QR codes from uploaded/pasted images or a live camera feed.
 
