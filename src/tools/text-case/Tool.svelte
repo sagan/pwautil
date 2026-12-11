@@ -3,55 +3,30 @@
   import { createToolParams } from "../../lib/router/router.svelte";
   import { historyStore } from "../../lib/storage/history.svelte";
   import { t } from "../../lib/i18n/i18n.svelte";
+  import {
+    PREVIEW_CHAR_LIMIT,
+    buildTransformGroups,
+    computeStats,
+    type TransformCard,
+    type TransformGroup,
+  } from "./transforms";
 
   const params = createToolParams({
     input: "",
   });
 
-  let stats = $derived.by(() => {
-    const s = params.state.input;
-    const chars = s.length;
-    const cjkMatches = s.match(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g);
-    const cjk = cjkMatches ? cjkMatches.length : 0;
-    const latinWords = s
-      .replace(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g, " ")
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean).length;
-    const words = latinWords + cjk;
-    const lines = s ? s.split(/\r?\n/).length : 0;
-    const bytes = new TextEncoder().encode(s).length;
-    // Rough LLM token estimate: ~1.3 tokens per CJK char + ~1.3 tokens per English word
-    const tokens = Math.ceil(cjk * 1.4 + latinWords * 1.3);
-    return { chars, words, cjk, lines, bytes, tokens };
+  let activeGroup = $state<"all" | TransformGroup["id"]>("all");
+  let fullOverrides = $state<{ input: string; values: Record<string, string> }>({
+    input: "",
+    values: {},
   });
 
-  function splitWords(text: string): string[] {
-    return text
-      .trim()
-      .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-      .replace(/[_\-./]+/g, " ")
-      .split(/\s+/)
-      .filter(Boolean);
-  }
-
-  let cases = $derived.by(() => {
-    const raw = params.state.input.trim();
-    if (!raw) return [];
-    const words = splitWords(raw);
-    const lower = words.map((w) => w.toLowerCase());
-    const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
-    return [
-      { label: "camelCase", value: lower.map((w, i) => (i === 0 ? w : cap(w))).join("") },
-      { label: "PascalCase", value: lower.map(cap).join("") },
-      { label: "snake_case", value: lower.join("_") },
-      { label: "kebab-case", value: lower.join("-") },
-      { label: "CONSTANT_CASE", value: lower.join("_").toUpperCase() },
-      { label: "Title Case", value: lower.map(cap).join(" ") },
-      { label: "UPPERCASE", value: raw.toUpperCase() },
-      { label: "lowercase", value: raw.toLowerCase() },
-    ];
-  });
+  let stats = $derived.by(() => computeStats(params.state.input));
+  let isTruncated = $derived(params.state.input.length > PREVIEW_CHAR_LIMIT);
+  let groups = $derived.by(() => buildTransformGroups(params.state.input));
+  let visibleGroups = $derived.by(() =>
+    activeGroup === "all" ? groups : groups.filter((g) => g.id === activeGroup)
+  );
 
   $effect(() => {
     params.syncToUrl();
@@ -59,7 +34,7 @@
       historyStore.recordDebounced("text-case", {
         summary: `${stats.chars} chars / ${stats.words} words`,
         inputPreview: params.state.input,
-        outputPreview: cases[0]?.value ?? "",
+        outputPreview: groups[0]?.items[0]?.value ?? "",
         params: { ...params.state },
       });
     }
@@ -67,6 +42,27 @@
 
   function transformLines(fn: (lines: string[]) => string[]) {
     params.state.input = fn(params.state.input.split(/\r?\n/)).join("\n");
+  }
+
+  function getDisplayValue(item: TransformCard): string {
+    if (fullOverrides.input === params.state.input && item.id in fullOverrides.values) {
+      return fullOverrides.values[item.id];
+    }
+    return item.value;
+  }
+
+  function computeAndCopy(item: TransformCard): string {
+    const input = params.state.input;
+    if (!input) return "";
+    if (!isTruncated) return item.value;
+
+    const result = item.transform(input);
+    if (fullOverrides.input !== input) {
+      fullOverrides = { input, values: { [item.id]: result } };
+    } else {
+      fullOverrides.values[item.id] = result;
+    }
+    return result;
   }
 </script>
 
@@ -117,6 +113,9 @@
     >
       {t("text.sortDesc")}
     </button>
+    <button type="button" class="btn btn-sm" onclick={() => transformLines((ls) => [...ls].reverse())}>
+      {t("text.reverseLines")}
+    </button>
     <button type="button" class="btn btn-sm" onclick={() => transformLines((ls) => ls.map((l) => l.trim()))}>
       {t("text.trimLines")}
     </button>
@@ -131,30 +130,72 @@
   <textarea
     class="textarea mono"
     rows="7"
-    placeholder="user_profile_settings or paste any text / list..."
+    placeholder={t("text.placeholder")}
     bind:value={params.state.input}></textarea>
 
-  {#if cases.length > 0}
+  <div class="filter-bar">
+    <button
+      type="button"
+      class="btn btn-sm"
+      class:btn-primary={activeGroup === "all"}
+      onclick={() => (activeGroup = "all")}
+    >
+      {t("text.filterAll")}
+    </button>
+    {#each groups as g (g.id)}
+      <button
+        type="button"
+        class="btn btn-sm"
+        class:btn-primary={activeGroup === g.id}
+        onclick={() => (activeGroup = g.id)}
+      >
+        {t(g.titleKey)}
+      </button>
+    {/each}
+    {#if isTruncated}
+      <span class="preview-hint">{t("text.previewHint").replace("{n}", String(PREVIEW_CHAR_LIMIT))}</span>
+    {/if}
+  </div>
+
+  {#each visibleGroups as group (group.id)}
     <div class="cases-section">
-      <div class="field-label" style="margin-bottom: 8px">{t("text.caseVariants")}</div>
+      <div class="field-label" style="margin-bottom: 8px">{t(group.titleKey)}</div>
       <div class="case-grid">
-        {#each cases as c}
+        {#each group.items as item (item.id)}
+          {@const displayValue = getDisplayValue(item)}
           <div class="case-card">
             <div class="case-head">
-              <span class="badge">{c.label}</span>
-              <CopyButton text={c.value} />
+              <span class="badge">{item.label}</span>
+              <CopyButton
+                getText={() => computeAndCopy(item)}
+                disabled={!params.state.input || (!isTruncated && !displayValue)}
+              />
             </div>
-            <div class="case-val mono">{c.value}</div>
+            <div class="case-val mono">{displayValue}</div>
           </div>
         {/each}
       </div>
     </div>
-  {/if}
+  {/each}
 </div>
 
 <style>
+  .filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 14px;
+  }
+
+  .preview-hint {
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
   .cases-section {
-    margin-top: 16px;
+    margin-top: 14px;
     padding-top: 14px;
     border-top: 1px solid var(--border);
   }
@@ -181,9 +222,11 @@
 
   .case-val {
     word-break: break-all;
+    white-space: pre-wrap;
     color: var(--text-secondary);
     font-size: 12.5px;
-    max-height: 60px;
-    overflow: hidden;
+    min-height: 20px;
+    max-height: 88px;
+    overflow-y: auto;
   }
 </style>

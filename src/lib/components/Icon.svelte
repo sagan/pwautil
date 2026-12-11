@@ -64,6 +64,13 @@
     <polyline points="4 7 4 4 20 4 20 7" />
     <line x1="9" x2="15" y1="20" y2="20" />
     <line x1="12" x2="12" y1="4" y2="20" />
+  {:else if name === "languages"}
+    <path d="m5 8 6 6" />
+    <path d="m4 14 6-6 2-3" />
+    <path d="M2 5h12" />
+    <path d="M7 2h1" />
+    <path d="m22 22-5-10-5 10" />
+    <path d="M14 18h6" />
   {:else if name === "clock"}
     <circle cx="12" cy="12" r="10" />
     <polyline points="12 6 12 12 16 14" />
@@ -206,6 +213,12 @@
   {:else if name === "unlock"}
     <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
     <path d="M7 11V7a5 5 0 0 1 9.9-1" />
+  {:else if name === "volume-2"}
+    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+    <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+    <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+  {:else if name === "square"}
+    <rect width="14" height="14" x="5" y="5" rx="2" ry="2" fill="currentColor" />
   {:else}
     <circle cx="12" cy="12" r="9" />
   {/if}

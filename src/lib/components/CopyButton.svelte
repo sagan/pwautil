@@ -4,19 +4,22 @@
   import { t } from "../i18n/i18n.svelte";
 
   interface Props {
-    text: string;
+    text?: string;
+    getText?: () => string;
+    disabled?: boolean;
     label?: string;
     copiedLabel?: string;
     size?: "sm" | "md";
     variant?: "default" | "ghost" | "primary";
   }
 
-  let { text, label, copiedLabel, size = "sm", variant = "default" }: Props = $props();
+  let { text = "", getText, disabled = false, label, copiedLabel, size = "sm", variant = "default" }: Props = $props();
   let copied = $state(false);
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   async function handleCopy() {
-    const ok = await copyToClipboard(text);
+    const value = getText ? getText() : text;
+    const ok = await copyToClipboard(value);
     if (!ok) return;
     copied = true;
     if (timer) clearTimeout(timer);
@@ -32,7 +35,7 @@
   class:btn-sm={size === "sm"}
   class:btn-ghost={variant === "ghost"}
   class:btn-primary={variant === "primary"}
-  disabled={!text}
+  disabled={disabled || (!getText && !text)}
   onclick={handleCopy}
 >
   <Icon name={copied ? "check" : "copy"} size={14} />
