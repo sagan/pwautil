@@ -124,7 +124,7 @@
             value={color.hex}
             oninput={(e) => (params.state.hex = (e.target as HTMLInputElement).value)}
           />
-          <input type="text" class="input mono" bind:value={params.state.hex} placeholder="#2563eb" />
+          <input type="search" class="input mono" bind:value={params.state.hex} placeholder="#2563eb" />
         </div>
       </div>
 

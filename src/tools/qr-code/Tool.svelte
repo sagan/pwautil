@@ -12,6 +12,7 @@
   type ErrorCorrection = "L" | "M" | "Q" | "H";
 
   const SAMPLE_TEXT = "https://pwautil.app";
+  const MAX_QR_BYTES = 2953;
 
   const params = createToolParams<{
     mode: Mode;
@@ -36,6 +37,18 @@
   let genError = $state("");
   let imageCopied = $state(false);
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
+  let selectedFile = $state<{ name: string; size: number; bytes: Uint8Array | null } | null>(null);
+  let genFileInputEl = $state<HTMLInputElement | null>(null);
+
+  let qrPayload = $derived<string | QRCode.QRCodeSegment[] | null>(
+    selectedFile
+      ? selectedFile.bytes
+        ? [{ data: selectedFile.bytes, mode: "byte" }]
+        : null
+      : params.state.text || null,
+  );
+  let hasGenInput = $derived(Boolean(selectedFile || params.state.text));
+  let canExport = $derived(Boolean(qrPayload && !genError));
 
   // Scanner state
   let previewCanvas = $state<HTMLCanvasElement | null>(null);
@@ -56,10 +69,13 @@
     params.syncToUrl();
     if (params.state.mode !== "generate") return;
 
-    const text = params.state.text;
+    const payload = qrPayload;
+    const file = selectedFile;
     const canvas = qrCanvas;
-    if (!text || !canvas) {
-      genError = "";
+    if (!payload || !canvas) {
+      if (!file || file.bytes !== null) {
+        genError = "";
+      }
       return;
     }
 
@@ -67,7 +83,7 @@
     const margin = Math.min(8, Math.max(0, Number(params.state.margin) || 0));
 
     let cancelled = false;
-    QRCode.toCanvas(canvas, text, {
+    QRCode.toCanvas(canvas, payload, {
       errorCorrectionLevel: params.state.ec,
       width: size,
       margin,
@@ -79,11 +95,12 @@
       .then(() => {
         if (cancelled) return;
         genError = "";
+        const label = file ? file.name : params.state.text;
         historyStore.recordDebounced("qr-code", {
-          summary: `${t("qr.tabGenerate")}: ${text.slice(0, 40)}`,
-          inputPreview: text,
+          summary: `${t("qr.tabGenerate")}: ${label.slice(0, 40)}`,
+          inputPreview: file ? `${file.name} (${formatBytes(file.size)})` : params.state.text,
           outputPreview: `${size}×${size}px (${params.state.ec})`,
-          params: { ...params.state },
+          params: { ...params.state, ...(file ? { text: "" } : {}) },
         });
       })
       .catch((err) => {
@@ -109,8 +126,58 @@
     if (copyTimer) clearTimeout(copyTimer);
   });
 
+  function formatBytes(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+
+  async function loadGenFile(file: File | undefined) {
+    if (!file) return;
+    if (file.size === 0) {
+      selectedFile = { name: file.name, size: 0, bytes: null };
+      genError = t("qr.fileEmpty");
+      return;
+    }
+    if (file.size > MAX_QR_BYTES) {
+      selectedFile = { name: file.name, size: file.size, bytes: null };
+      genError = t("qr.fileTooLarge", { size: formatBytes(file.size) });
+      return;
+    }
+    try {
+      const buf = await file.arrayBuffer();
+      selectedFile = {
+        name: file.name,
+        size: file.size,
+        bytes: new Uint8Array(buf),
+      };
+      genError = "";
+    } catch (err) {
+      genError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  function clearGenFile() {
+    selectedFile = null;
+    if (genFileInputEl) {
+      genFileInputEl.value = "";
+    }
+  }
+
+  function handleGenFileInput(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    loadGenFile(input.files?.[0]);
+    input.value = "";
+  }
+
+  function handleGenDrop(e: DragEvent) {
+    e.preventDefault();
+    loadGenFile(e.dataTransfer?.files?.[0]);
+  }
+
   function downloadPng() {
-    if (!qrCanvas || !params.state.text) return;
+    if (!qrCanvas || !canExport) return;
     const a = document.createElement("a");
     a.href = qrCanvas.toDataURL("image/png");
     a.download = "qrcode.png";
@@ -118,11 +185,11 @@
   }
 
   async function downloadSvg() {
-    if (!params.state.text) return;
+    if (!qrPayload || !canExport) return;
     try {
       const size = Math.min(512, Math.max(128, Number(params.state.size) || 256));
       const margin = Math.min(8, Math.max(0, Number(params.state.margin) || 0));
-      const svg = await QRCode.toString(params.state.text, {
+      const svg = await QRCode.toString(qrPayload, {
         type: "svg",
         errorCorrectionLevel: params.state.ec,
         width: size,
@@ -145,7 +212,7 @@
   }
 
   async function copyQrImage() {
-    if (!qrCanvas || !params.state.text) return;
+    if (!qrCanvas || !canExport) return;
     try {
       const blob = await new Promise<Blob | null>((resolve) => qrCanvas?.toBlob(resolve, "image/png"));
       if (!blob || !navigator.clipboard?.write) return;
@@ -462,10 +529,26 @@
 
     {#if params.state.mode === "generate"}
       <div class="toolbar-spacer"></div>
-      <button type="button" class="btn btn-sm" onclick={() => (params.state.text = SAMPLE_TEXT)}>
+      <button
+        type="button"
+        class="btn btn-sm"
+        onclick={() => {
+          clearGenFile();
+          params.state.text = SAMPLE_TEXT;
+        }}
+      >
         {t("common.sample")}
       </button>
-      <button type="button" class="btn btn-sm" disabled={!params.state.text} onclick={() => (params.state.text = "")}>
+      <button
+        type="button"
+        class="btn btn-sm"
+        disabled={!hasGenInput}
+        onclick={() => {
+          clearGenFile();
+          params.state.text = "";
+          genError = "";
+        }}
+      >
         {t("common.clear")}
       </button>
     {/if}
@@ -473,13 +556,46 @@
 
   {#if params.state.mode === "generate"}
     <div class="split-grid">
-      <div class="field-group">
+      <div
+        class="field-group"
+        role="region"
+        aria-label={t("common.input")}
+        ondragover={(e) => e.preventDefault()}
+        ondrop={handleGenDrop}
+      >
         <div class="field-header">
-          <span class="field-label">{t("common.input")}</span>
-          <CopyButton text={params.state.text} />
+          <span class="field-label">{selectedFile ? t("qr.fileInput") : t("common.input")}</span>
+          <div class="action-row">
+            <input bind:this={genFileInputEl} type="file" style="display: none" onchange={handleGenFileInput} />
+            <button type="button" class="btn btn-sm" onclick={() => genFileInputEl?.click()}>
+              {t("qr.selectFile")}
+            </button>
+            {#if !selectedFile}
+              <CopyButton text={params.state.text} />
+            {/if}
+          </div>
         </div>
-        <textarea class="textarea mono" placeholder={t("qr.inputPlaceholder")} bind:value={params.state.text}
-        ></textarea>
+        {#if selectedFile}
+          <div class="file-card">
+            <div class="file-info">
+              <span class="file-name mono">{selectedFile.name}</span>
+              <span class="badge">{formatBytes(selectedFile.size)}</span>
+            </div>
+            <button
+              type="button"
+              class="btn btn-sm"
+              onclick={() => {
+                clearGenFile();
+                genError = "";
+              }}
+            >
+              {t("qr.clearFile")}
+            </button>
+          </div>
+        {:else}
+          <textarea class="textarea mono" placeholder={t("qr.inputPlaceholder")} bind:value={params.state.text}
+          ></textarea>
+        {/if}
 
         <div class="options-grid">
           <label class="opt-item">
@@ -522,15 +638,15 @@
         <div class="field-header">
           <span class="field-label">{t("common.output")}</span>
           <div class="action-row">
-            <button type="button" class="btn btn-sm" disabled={!params.state.text} onclick={copyQrImage}>
+            <button type="button" class="btn btn-sm" disabled={!canExport} onclick={copyQrImage}>
               <Icon name={imageCopied ? "check" : "copy"} size={14} />
               <span>{imageCopied ? t("qr.imageCopied") : t("qr.copyImage")}</span>
             </button>
-            <button type="button" class="btn btn-sm" disabled={!params.state.text} onclick={downloadSvg}>
+            <button type="button" class="btn btn-sm" disabled={!canExport} onclick={downloadSvg}>
               <Icon name="download" size={14} />
               <span>{t("qr.downloadSvg")}</span>
             </button>
-            <button type="button" class="btn btn-primary btn-sm" disabled={!params.state.text} onclick={downloadPng}>
+            <button type="button" class="btn btn-primary btn-sm" disabled={!canExport} onclick={downloadPng}>
               <Icon name="download" size={14} />
               <span>{t("qr.downloadPng")}</span>
             </button>
@@ -538,7 +654,7 @@
         </div>
 
         <div class="qr-preview-box">
-          {#if params.state.text}
+          {#if qrPayload}
             <canvas bind:this={qrCanvas} class="qr-canvas"></canvas>
           {:else}
             <div class="empty-hint">
@@ -681,6 +797,31 @@
     display: inline-flex;
     flex-wrap: wrap;
     gap: 6px;
+  }
+
+  .file-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    background: var(--bg);
+    border: 1px dashed var(--border);
+    border-radius: var(--radius-sm);
+    padding: 12px 14px;
+  }
+
+  .file-info {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .file-name {
+    font-size: 13px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .qr-preview-box {

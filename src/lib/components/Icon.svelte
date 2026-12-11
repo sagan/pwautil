@@ -219,6 +219,12 @@
     <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
   {:else if name === "square"}
     <rect width="14" height="14" x="5" y="5" rx="2" ry="2" fill="currentColor" />
+  {:else if name === "network"}
+    <rect x="16" y="16" width="6" height="6" rx="1" />
+    <rect x="2" y="16" width="6" height="6" rx="1" />
+    <rect x="9" y="2" width="6" height="6" rx="1" />
+    <path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3" />
+    <path d="M12 12V8" />
   {:else}
     <circle cx="12" cy="12" r="9" />
   {/if}

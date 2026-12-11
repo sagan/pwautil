@@ -189,7 +189,7 @@
 
   <div class="field-group" style="margin-top: 12px">
     <span class="field-label">{t("hash.hmacKey")}</span>
-    <input type="text" class="input mono" bind:value={params.state.hmacKey} placeholder="secret-key" />
+    <input type="search" class="input mono" bind:value={params.state.hmacKey} placeholder="secret-key" />
   </div>
 
   {#if error}

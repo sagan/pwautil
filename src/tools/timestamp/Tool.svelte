@@ -97,7 +97,7 @@
   <div class="panel">
     <h3 class="card-title">{t("ts.toDate")}</h3>
     <div class="toolbar">
-      <input type="text" class="input mono" style="flex:1" placeholder="1735689600" bind:value={params.state.ts} />
+      <input type="search" class="input mono" style="flex:1" placeholder="1735689600" bind:value={params.state.ts} />
       <select class="select" style="width:auto" bind:value={params.state.unit}>
         <option value="auto">Auto</option>
         <option value="s">{t("ts.seconds")}</option>
@@ -129,7 +129,7 @@
     <h3 class="card-title">{t("ts.toTimestamp")}</h3>
     <div class="toolbar">
       <input
-        type="text"
+        type="search"
         class="input mono"
         placeholder="2026-01-01 00:00:00 or ISO 8601"
         bind:value={params.state.dateStr}
