@@ -44,6 +44,7 @@ Try it at https://pwautil.sagan.me/ .
 ### Image & Media
 
 - **Image Compressor & Converter** (`image-tools`) — Local Canvas-based image compression, cropping, resizing, rotation/flipping, format conversion, and before/after comparison.
+- **Media Processor** (`media-tools`) — Local video/audio format conversion, audio extraction, range trimming, and segment splitting powered by `ffmpeg.wasm` with on-demand WASM download and browser caching.
 - **QR Code Generator & Scanner** (`qr-code`) — Generate customizable QR codes (PNG / SVG) and scan QR codes from uploaded/pasted images or a live camera feed.
 
 ## Tech Stack

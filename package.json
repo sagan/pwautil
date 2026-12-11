@@ -20,6 +20,8 @@
     "vite-plugin-pwa": "^0.21.2"
   },
   "dependencies": {
+    "@ffmpeg/ffmpeg": "^0.12.15",
+    "@ffmpeg/util": "^0.12.2",
     "jsqr": "^1.4.0",
     "opencc-js": "^1.4.2",
     "pinyin-pro": "^3.29.5",

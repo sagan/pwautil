@@ -225,6 +225,23 @@
     <rect x="9" y="2" width="6" height="6" rx="1" />
     <path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3" />
     <path d="M12 12V8" />
+  {:else if name === "film"}
+    <rect width="18" height="18" x="3" y="3" rx="2" />
+    <path d="M7 3v18" />
+    <path d="M3 7.5h4" />
+    <path d="M3 12h18" />
+    <path d="M3 16.5h4" />
+    <path d="M17 3v18" />
+    <path d="M17 7.5h4" />
+    <path d="M17 16.5h4" />
+  {:else if name === "scissors"}
+    <circle cx="6" cy="6" r="3" />
+    <path d="M8.12 8.12 12 12" />
+    <path d="M20 4 8.12 15.88" />
+    <circle cx="6" cy="18" r="3" />
+    <path d="M14.8 14.8 20 20" />
+  {:else if name === "play"}
+    <polygon points="6 3 20 12 6 21 6 3" fill="currentColor" />
   {:else}
     <circle cx="12" cy="12" r="9" />
   {/if}

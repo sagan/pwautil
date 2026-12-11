@@ -104,6 +104,14 @@ export interface SplitSubnet {
   hostBits: number;
 }
 
+export interface ExtendResult {
+  supernet: ParsedCidr;
+  oldPrefix: number;
+  newPrefix: number;
+  factor: 2 | 4 | 8;
+  siblingCidrs: string[];
+}
+
 const MAX_IPV4 = 0xffffffffn;
 const MAX_IPV6 = (1n << 128n) - 1n;
 
@@ -766,4 +774,39 @@ export function splitCidr(
   }
 
   return { ok: true, subnets, newPrefix };
+}
+
+// --- Extend (Supernet) Functionality ---
+
+export function extendCidr(
+  cidr: ParsedCidr,
+  factor: 2 | 4 | 8 = 2,
+): { ok: true; data: ExtendResult } | { ok: false; neededBits: number } {
+  const shiftBits = factor === 2 ? 1 : factor === 4 ? 2 : 3;
+  const newPrefix = cidr.prefix - shiftBits;
+  if (newPrefix < 0) {
+    return { ok: false, neededBits: shiftBits };
+  }
+
+  const supernet = buildParsedCidr(cidr.network, newPrefix, cidr.version);
+  const step = 1n << BigInt(cidr.bits - cidr.prefix);
+  const siblingCidrs: string[] = [];
+
+  for (let i = 0; i < factor; i++) {
+    const net = supernet.network + BigInt(i) * step;
+    if (net !== cidr.network) {
+      siblingCidrs.push(`${formatIp(net, cidr.version)}/${cidr.prefix}`);
+    }
+  }
+
+  return {
+    ok: true,
+    data: {
+      supernet,
+      oldPrefix: cidr.prefix,
+      newPrefix,
+      factor,
+      siblingCidrs,
+    },
+  };
 }

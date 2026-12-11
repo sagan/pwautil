@@ -126,11 +126,43 @@
       <h3>{t("url.parsed")}</h3>
       <table class="kv-table mono">
         <tbody>
-          <tr><th>Protocol</th><td>{parsedUrl.protocol}</td></tr>
-          <tr><th>Host</th><td>{parsedUrl.host}</td></tr>
-          <tr><th>Pathname</th><td>{parsedUrl.pathname}</td></tr>
+          <tr>
+            <th>Protocol</th>
+            <td>
+              <div class="cell-copy">
+                <span>{parsedUrl.protocol}</span>
+                <CopyButton text={parsedUrl.protocol} variant="ghost" />
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <th>Host</th>
+            <td>
+              <div class="cell-copy">
+                <span>{parsedUrl.host}</span>
+                <CopyButton text={parsedUrl.host} variant="ghost" />
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <th>Pathname</th>
+            <td>
+              <div class="cell-copy">
+                <span>{parsedUrl.pathname}</span>
+                <CopyButton text={parsedUrl.pathname} variant="ghost" />
+              </div>
+            </td>
+          </tr>
           {#if parsedUrl.hash}
-            <tr><th>Hash</th><td>{parsedUrl.hash}</td></tr>
+            <tr>
+              <th>Hash</th>
+              <td>
+                <div class="cell-copy">
+                  <span>{parsedUrl.hash}</span>
+                  <CopyButton text={parsedUrl.hash} variant="ghost" />
+                </div>
+              </td>
+            </tr>
           {/if}
         </tbody>
       </table>
@@ -147,8 +179,18 @@
           <tbody>
             {#each parsedUrl.queryEntries as [k, v]}
               <tr>
-                <td>{k}</td>
-                <td>{v}</td>
+                <td>
+                  <div class="cell-copy">
+                    <span>{k}</span>
+                    <CopyButton text={k} variant="ghost" />
+                  </div>
+                </td>
+                <td>
+                  <div class="cell-copy">
+                    <span>{v}</span>
+                    <CopyButton text={v} variant="ghost" />
+                  </div>
+                </td>
               </tr>
             {/each}
           </tbody>
@@ -171,5 +213,16 @@
     text-transform: uppercase;
     letter-spacing: 0.04em;
     color: var(--text-muted);
+  }
+
+  .cell-copy {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .cell-copy :global(.btn) {
+    flex-shrink: 0;
   }
 </style>

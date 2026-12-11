@@ -7,6 +7,7 @@
   import {
     classifyCidr,
     compareCidrs,
+    extendCidr,
     formatBigInt,
     formatCountCompact,
     parseCidr,
@@ -21,6 +22,7 @@
     cidr: "192.168.0.0/16",
     ref: "",
     split: 4,
+    extend: 2,
   });
 
   const SAMPLES = [
@@ -43,6 +45,9 @@
 
   let splitParts = $derived<2 | 4 | 8>(params.state.split === 2 ? 2 : params.state.split === 8 ? 8 : 4);
   let splitResult = $derived(mainCidr ? splitCidr(mainCidr, splitParts) : null);
+
+  let extendFactor = $derived<2 | 4 | 8>(params.state.extend === 4 ? 4 : params.state.extend === 8 ? 8 : 2);
+  let extendResult = $derived(mainCidr ? extendCidr(mainCidr, extendFactor) : null);
 
   let binaryRows = $derived.by(() => {
     if (!mainCidr) return [];
@@ -625,6 +630,192 @@
       </div>
     {/if}
   </div>
+
+  <!-- Extend Network (Supernet) Panel -->
+  <div class="panel section-gap">
+    <div class="section-header">
+      <div class="section-title-group">
+        <span class="section-title">{t("ip.extendTitle")}</span>
+        <div class="segmented">
+          {#each [2, 4, 8] as const as factor}
+            <button
+              type="button"
+              class:active={extendFactor === factor}
+              onclick={() => (params.state.extend = factor)}
+            >
+              ×{factor}
+            </button>
+          {/each}
+        </div>
+        {#if extendResult && extendResult.ok}
+          <span class="badge mono">/{mainCidr.prefix} → /{extendResult.data.newPrefix}</span>
+        {/if}
+      </div>
+      {#if extendResult && extendResult.ok}
+        <div class="section-title-group">
+          <button
+            type="button"
+            class="btn btn-sm btn-primary"
+            onclick={() => {
+              if (extendResult && extendResult.ok) {
+                loadSubnet(extendResult.data.supernet.canonicalCidr);
+              }
+            }}
+          >
+            {t("ip.extendApply")}
+          </button>
+          <CopyButton text={extendResult.data.supernet.canonicalCidr} label={t("ip.copyCidr")} />
+        </div>
+      {/if}
+    </div>
+
+    {#if extendResult && !extendResult.ok}
+      <div class="alert alert-error">
+        {t("ip.extendNotEnoughBits", {
+          prefix: mainCidr.prefix,
+          factor: extendFactor,
+          needed: extendResult.neededBits,
+        })}
+      </div>
+    {:else if extendResult && extendResult.ok}
+      {@const ext = extendResult.data.supernet}
+      <div class="table-wrap" style="margin-top: 12px">
+        <table class="kv-table ip-kv-table">
+          <tbody>
+            <tr>
+              <th>{t("ip.extendCidr")}</th>
+              <td class="mono">
+                <div class="extend-diff">
+                  <span class="diff-old">{mainCidr.canonicalCidr}</span>
+                  <span class="diff-arrow">→</span>
+                  <button
+                    type="button"
+                    class="cidr-link mono"
+                    onclick={() => loadSubnet(ext.canonicalCidr)}
+                    title={t("ip.clickToInspect")}
+                  >
+                    <span>{ext.canonicalCidr}</span>
+                    <Icon name="chevron-down" size={12} class="cidr-link-icon" />
+                  </button>
+                </div>
+              </td>
+              <td class="action-col"><CopyButton text={ext.canonicalCidr} variant="ghost" /></td>
+            </tr>
+
+            <tr>
+              <th>{t("ip.networkAddress")}</th>
+              <td class="mono">
+                <div class="extend-diff">
+                  <span class="diff-old">{mainCidr.networkStr}</span>
+                  <span class="diff-arrow">→</span>
+                  <span class="diff-new" class:diff-changed={ext.networkStr !== mainCidr.networkStr}>
+                    {ext.networkStr}
+                  </span>
+                </div>
+              </td>
+              <td class="action-col"><CopyButton text={ext.networkStr} variant="ghost" /></td>
+            </tr>
+
+            <tr>
+              <th>{ext.version === 4 ? t("ip.broadcastAddress") : t("ip.lastAddress")}</th>
+              <td class="mono">
+                <div class="extend-diff">
+                  <span class="diff-old">{mainCidr.broadcastStr}</span>
+                  <span class="diff-arrow">→</span>
+                  <span class="diff-new" class:diff-changed={ext.broadcastStr !== mainCidr.broadcastStr}>
+                    {ext.broadcastStr}
+                  </span>
+                </div>
+              </td>
+              <td class="action-col"><CopyButton text={ext.broadcastStr} variant="ghost" /></td>
+            </tr>
+
+            {#if ext.version === 4}
+              <tr>
+                <th>{t("ip.usableRange")}</th>
+                <td class="mono">
+                  <div class="extend-diff">
+                    <span class="diff-old">{mainCidr.firstUsableStr} ~ {mainCidr.lastUsableStr}</span>
+                    <span class="diff-arrow">→</span>
+                    <span class="diff-new diff-changed">{ext.firstUsableStr} ~ {ext.lastUsableStr}</span>
+                  </div>
+                </td>
+                <td class="action-col">
+                  <CopyButton text={`${ext.firstUsableStr} - ${ext.lastUsableStr}`} variant="ghost" />
+                </td>
+              </tr>
+            {/if}
+
+            <tr>
+              <th>{t("ip.subnetMask")}</th>
+              <td class="mono">
+                <div class="extend-diff">
+                  <span class="diff-old">{mainCidr.maskStr}</span>
+                  <span class="diff-arrow">→</span>
+                  <span class="diff-new diff-changed">{ext.maskStr}</span>
+                </div>
+              </td>
+              <td class="action-col"><CopyButton text={ext.maskStr} variant="ghost" /></td>
+            </tr>
+
+            <tr>
+              <th>{t("ip.totalIps")}</th>
+              <td class="mono">
+                <div class="extend-diff">
+                  <span class="diff-old">{formatBigInt(mainCidr.totalAddresses)}</span>
+                  <span class="diff-arrow">→</span>
+                  <span class="diff-new diff-changed">
+                    {formatBigInt(ext.totalAddresses)}
+                    <span class="val-inline-meta">(2^{ext.hostBits})</span>
+                  </span>
+                </div>
+              </td>
+              <td class="action-col">
+                <CopyButton text={ext.totalAddresses.toString()} variant="ghost" />
+              </td>
+            </tr>
+
+            {#if ext.version === 4}
+              <tr>
+                <th>{t("ip.usableHosts")}</th>
+                <td class="mono">
+                  <div class="extend-diff">
+                    <span class="diff-old">{formatBigInt(mainCidr.usableHostCount)}</span>
+                    <span class="diff-arrow">→</span>
+                    <span class="diff-new diff-changed">{formatBigInt(ext.usableHostCount)}</span>
+                  </div>
+                </td>
+                <td class="action-col">
+                  <CopyButton text={ext.usableHostCount.toString()} variant="ghost" />
+                </td>
+              </tr>
+            {/if}
+
+            <tr>
+              <th>{t("ip.extendAddedSubnets")}</th>
+              <td>
+                <div class="sibling-list">
+                  {#each extendResult.data.siblingCidrs as sib}
+                    <button
+                      type="button"
+                      class="badge badge-primary mono sibling-btn"
+                      onclick={() => loadSubnet(sib)}
+                      title={t("ip.clickToInspect")}
+                    >
+                      {sib}
+                    </button>
+                  {/each}
+                </div>
+              </td>
+              <td class="action-col">
+                <CopyButton text={extendResult.data.siblingCidrs.join("\n")} variant="ghost" />
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    {/if}
+  </div>
 {:else if !params.state.cidr.trim()}
   <div class="panel section-gap empty-state">
     <p>{t("ip.emptyHint")}</p>
@@ -907,6 +1098,46 @@
 
   .cidr-link:hover {
     background: var(--primary-soft);
+  }
+
+  .sibling-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .extend-diff {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 6px;
+  }
+
+  .diff-old {
+    color: var(--text-muted);
+  }
+
+  .diff-arrow {
+    color: var(--text-muted);
+    user-select: none;
+  }
+
+  .diff-new {
+    color: var(--text);
+  }
+
+  .diff-changed {
+    font-weight: 600;
+  }
+
+  .sibling-btn {
+    border: none;
+    cursor: pointer;
+    transition: filter 0.15s;
+  }
+
+  .sibling-btn:hover {
+    filter: brightness(0.92);
   }
 
   :global(.cidr-link-icon) {
