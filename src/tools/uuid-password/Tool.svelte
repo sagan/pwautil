@@ -3,6 +3,7 @@
   import { createToolParams } from "../../lib/router/router.svelte";
   import { historyStore } from "../../lib/storage/history.svelte";
   import { t } from "../../lib/i18n/i18n.svelte";
+  import { WORDLISTS, type WordlistId } from "./wordlists";
 
   const params = createToolParams({
     tab: "password",
@@ -15,12 +16,22 @@
     pwDigits: true,
     pwSymbols: false,
     pwNoAmbiguous: false,
+    memWordlist: "bip39",
+    memWords: 12,
+    memSep: "space",
     keyLength: 32,
     keyFormat: "base64",
   });
 
+  const SEPARATORS: Record<string, string> = {
+    hyphen: "-",
+    space: " ",
+    none: "",
+  };
+
   let output = $state("");
   let entropyBits = $state(0);
+  let charCountLabel = $state("0");
 
   function randomInt(max: number): number {
     const arr = new Uint32Array(1);
@@ -91,6 +102,34 @@
         outputPreview: `${"•".repeat(Math.min(byteLen, 12))} (${entropyBits} bits)`,
         params: { ...params.state },
       });
+    } else if (params.state.tab === "memorable") {
+      const wordlistId: WordlistId =
+        params.state.memWordlist === "bip39" || params.state.memWordlist === "eff-short"
+          ? params.state.memWordlist
+          : "eff-large";
+      const words = WORDLISTS[wordlistId];
+      const wordCount = Math.max(3, Math.min(24, Math.floor(Number(params.state.memWords) || 8)));
+      const sep = SEPARATORS[params.state.memSep] ?? " ";
+      const list: string[] = [];
+      for (let i = 0; i < count; i++) {
+        const picked: string[] = [];
+        for (let j = 0; j < wordCount; j++) {
+          picked.push(words[randomInt(words.length)]);
+        }
+        list.push(picked.join(sep));
+      }
+      output = list.join("\n");
+      entropyBits = Math.round(wordCount * Math.log2(words.length));
+      const lengths = list.map((s) => s.length);
+      const minLen = Math.min(...lengths);
+      const maxLen = Math.max(...lengths);
+      charCountLabel = minLen === maxLen ? String(minLen) : `${minLen}–${maxLen}`;
+      historyStore.recordDebounced("uuid-password", {
+        summary: `Passphrase (${wordCount} words ${wordlistId} × ${count})`,
+        inputPreview: `wordlist=${wordlistId}, words=${wordCount}, sep=${params.state.memSep}, count=${count}`,
+        outputPreview: `${"•".repeat(Math.min(wordCount, 12))} (~${entropyBits} bits)`,
+        params: { ...params.state },
+      });
     } else {
       let charset = "";
       if (params.state.pwLower) charset += "abcdefghijklmnopqrstuvwxyz";
@@ -134,6 +173,9 @@
     void params.state.pwDigits;
     void params.state.pwSymbols;
     void params.state.pwNoAmbiguous;
+    void params.state.memWordlist;
+    void params.state.memWords;
+    void params.state.memSep;
     void params.state.keyLength;
     void params.state.keyFormat;
     params.syncToUrl();
@@ -150,6 +192,13 @@
         onclick={() => (params.state.tab = "password")}
       >
         {t("gen.tabPassword")}
+      </button>
+      <button
+        type="button"
+        class:active={params.state.tab === "memorable"}
+        onclick={() => (params.state.tab = "memorable")}
+      >
+        {t("gen.tabMemorable")}
       </button>
       <button type="button" class:active={params.state.tab === "key"} onclick={() => (params.state.tab = "key")}>
         {t("gen.tabKey")}
@@ -246,6 +295,79 @@
       >
         {t("gen.entropy", { bits: entropyBits })}
       </span>
+    </div>
+  {:else if params.state.tab === "memorable"}
+    <div class="options-row">
+      <label class="inline-num">
+        <span>{t("gen.wordCount")}: <strong>{params.state.memWords}</strong></span>
+        <input type="range" min="3" max="24" bind:value={params.state.memWords} />
+      </label>
+      <span
+        class="badge"
+        class:badge-success={entropyBits >= 80}
+        class:badge-warning={entropyBits < 80 && entropyBits >= 50}
+        class:badge-danger={entropyBits < 50}
+      >
+        {t("gen.entropy", { bits: entropyBits })}
+      </span>
+      <span class="badge">
+        {t("gen.charCount", { count: charCountLabel })}
+      </span>
+    </div>
+    <div class="options-row">
+      <div class="inline-num">
+        <span>{t("gen.wordlist")}</span>
+        <div class="segmented">
+          <button
+            type="button"
+            class:active={params.state.memWordlist === "bip39"}
+            onclick={() => (params.state.memWordlist = "bip39")}
+          >
+            {t("gen.wordlistBip39")}
+          </button>
+          <button
+            type="button"
+            class:active={params.state.memWordlist === "eff-short"}
+            onclick={() => (params.state.memWordlist = "eff-short")}
+          >
+            {t("gen.wordlistEffShort")}
+          </button>
+          <button
+            type="button"
+            class:active={params.state.memWordlist === "eff-large"}
+            onclick={() => (params.state.memWordlist = "eff-large")}
+          >
+            {t("gen.wordlistEffLarge")}
+          </button>
+        </div>
+      </div>
+
+      <div class="inline-num">
+        <span>{t("gen.separator")}</span>
+        <div class="segmented">
+          <button
+            type="button"
+            class:active={params.state.memSep === "hyphen"}
+            onclick={() => (params.state.memSep = "hyphen")}
+          >
+            {t("gen.sepHyphen")}
+          </button>
+          <button
+            type="button"
+            class:active={params.state.memSep === "space"}
+            onclick={() => (params.state.memSep = "space")}
+          >
+            {t("gen.sepSpace")}
+          </button>
+          <button
+            type="button"
+            class:active={params.state.memSep === "none"}
+            onclick={() => (params.state.memSep = "none")}
+          >
+            {t("gen.sepNone")}
+          </button>
+        </div>
+      </div>
     </div>
   {:else}
     <div class="options-row">

@@ -322,10 +322,10 @@
 
     <!-- Key-Value Table -->
     <div class="table-wrap" style="margin-top: 14px">
-      <table class="kv-table">
+      <table class="kv-table ip-kv-table">
         <tbody>
           <tr>
-            <th style="width: 210px">{t("ip.networkAddress")}</th>
+            <th>{t("ip.networkAddress")}</th>
             <td class="mono">
               <div class="val-main">{mainCidr.networkStr}</div>
               {#if mainCidr.expandedNetworkStr && mainCidr.expandedNetworkStr !== mainCidr.networkStr}
@@ -436,10 +436,10 @@
         </div>
 
         <div class="table-wrap" style="margin-top: 12px">
-          <table class="kv-table">
+          <table class="kv-table ip-kv-table">
             <tbody>
               <tr>
-                <th style="width: 210px">{t("ip.overlapCidr")}</th>
+                <th>{t("ip.overlapCidr")}</th>
                 <td class="mono">{overlap.overlapCidr}</td>
                 <td class="action-col"><CopyButton text={overlap.overlapCidr ?? ""} variant="ghost" /></td>
               </tr>
@@ -589,8 +589,8 @@
           <tbody>
             {#each splitResult.subnets as sub (sub.index)}
               <tr>
-                <td class="mono muted-cell">{sub.index}</td>
-                <td class="mono">
+                <td class="mono muted-cell split-idx">#{sub.index}</td>
+                <td class="mono split-cidr">
                   <button
                     type="button"
                     class="cidr-link mono"
@@ -601,9 +601,18 @@
                     <Icon name="chevron-down" size={12} class="cidr-link-icon" />
                   </button>
                 </td>
-                <td class="mono">{sub.networkStr}</td>
-                <td class="mono">{sub.broadcastStr}</td>
-                <td class="mono" title={formatBigInt(sub.totalAddresses)}>
+                <td class="mono split-meta" data-label={t("ip.networkAddress")}>{sub.networkStr}</td>
+                <td
+                  class="mono split-meta"
+                  data-label={mainCidr.version === 4 ? t("ip.broadcastAddress") : t("ip.lastAddress")}
+                >
+                  {sub.broadcastStr}
+                </td>
+                <td
+                  class="mono split-meta"
+                  data-label={t("ip.totalIps")}
+                  title={formatBigInt(sub.totalAddresses)}
+                >
                   {formatCountCompact(sub.totalAddresses, sub.hostBits)}
                 </td>
                 <td class="action-col">
@@ -697,6 +706,16 @@
     overflow-x: auto;
   }
 
+  .ip-kv-table th {
+    width: 190px;
+    white-space: nowrap;
+  }
+
+  .ip-kv-table td {
+    word-break: normal;
+    overflow-wrap: anywhere;
+  }
+
   .val-main {
     color: var(--text);
   }
@@ -719,8 +738,13 @@
   }
 
   .action-col {
-    width: 84px;
+    width: 1%;
     text-align: right;
+    white-space: nowrap;
+  }
+
+  .split-table td {
+    word-break: normal;
     white-space: nowrap;
   }
 
@@ -898,5 +922,133 @@
 
   .empty-state p {
     margin: 0;
+  }
+
+  @media (max-width: 640px) {
+    .stat-card :global(.stat-value) {
+      font-size: 16px;
+      overflow-wrap: anywhere;
+    }
+
+    .ip-kv-table,
+    .ip-kv-table tbody {
+      display: block;
+      width: 100%;
+    }
+
+    .ip-kv-table tr {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      align-items: center;
+      gap: 4px 8px;
+      padding: 10px 2px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .ip-kv-table tr:last-child {
+      border-bottom: none;
+    }
+
+    .ip-kv-table th {
+      grid-column: 1;
+      grid-row: 1;
+      width: auto;
+      padding: 0;
+      border: none;
+      background: transparent;
+      white-space: normal;
+      font-size: 12px;
+    }
+
+    .ip-kv-table td.action-col {
+      grid-column: 2;
+      grid-row: 1;
+      width: auto;
+      padding: 0;
+      border: none;
+    }
+
+    .ip-kv-table td:not(.action-col) {
+      grid-column: 1 / -1;
+      grid-row: 2;
+      padding: 2px 0 0;
+      border: none;
+      font-size: 13.5px;
+    }
+
+    .split-table,
+    .split-table tbody {
+      display: block;
+      width: 100%;
+    }
+
+    .split-table thead {
+      display: none;
+    }
+
+    .split-table tbody tr {
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      align-items: center;
+      gap: 4px 8px;
+      padding: 10px 2px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .split-table tbody tr:last-child {
+      border-bottom: none;
+    }
+
+    .split-table td {
+      padding: 0;
+      border: none;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
+    .split-table td.split-idx {
+      grid-column: 1;
+      grid-row: 1;
+      font-size: 12px;
+    }
+
+    .split-table td.split-cidr {
+      grid-column: 2;
+      grid-row: 1;
+    }
+
+    .split-table td.action-col {
+      grid-column: 3;
+      grid-row: 1;
+      width: auto;
+    }
+
+    .split-table td.split-meta {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12.5px;
+      text-align: right;
+    }
+
+    .split-table td.split-meta::before {
+      content: attr(data-label);
+      color: var(--text-muted);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      flex-shrink: 0;
+      text-align: left;
+    }
+
+    .binary-groups-v6 {
+      grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    }
+
+    .binary-groups-v6 .bit-char {
+      font-size: 11px;
+      padding: 2px 1px;
+    }
   }
 </style>
