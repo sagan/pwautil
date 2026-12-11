@@ -1,12 +1,12 @@
 <script lang="ts">
-  import type { Component } from 'svelte';
-  import Icon from '../lib/components/Icon.svelte';
-  import HistoryDrawer from '../lib/components/HistoryDrawer.svelte';
-  import { getToolById, getCategoryById } from '../lib/tools/registry';
-  import { router } from '../lib/router/router.svelte';
-  import { historyStore, type HistoryEntry } from '../lib/storage/history.svelte';
-  import { copyToClipboard } from '../lib/utils/clipboard';
-  import { t } from '../lib/i18n/i18n.svelte';
+  import type { Component } from "svelte";
+  import Icon from "../lib/components/Icon.svelte";
+  import HistoryDrawer from "../lib/components/HistoryDrawer.svelte";
+  import { getToolById, getCategoryById } from "../lib/tools/registry";
+  import { router } from "../lib/router/router.svelte";
+  import { historyStore, type HistoryEntry } from "../lib/storage/history.svelte";
+  import { copyToClipboard } from "../lib/utils/clipboard";
+  import { t } from "../lib/i18n/i18n.svelte";
 
   interface Props {
     toolId: string;
@@ -21,7 +21,7 @@
 
   let LoadedComponent = $state<Component<Record<string, never>> | null>(null);
   let loading = $state(true);
-  let loadError = $state('');
+  let loadError = $state("");
   let historyOpen = $state(false);
   let linkCopied = $state(false);
   let restoreTick = $state(0);
@@ -29,7 +29,7 @@
   $effect(() => {
     const currentTool = tool;
     LoadedComponent = null;
-    loadError = '';
+    loadError = "";
     if (!currentTool) {
       loading = false;
       return;
@@ -71,9 +71,9 @@
 
 {#if !tool}
   <div class="panel not-found">
-    <h2>{t('common.toolNotFound')}</h2>
-    <button type="button" class="btn btn-primary" onclick={() => router.navigate('/')}>
-      {t('common.backHome')}
+    <h2>{t("common.toolNotFound")}</h2>
+    <button type="button" class="btn btn-primary" onclick={() => router.navigate("/")}>
+      {t("common.backHome")}
     </button>
   </div>
 {:else}
@@ -91,8 +91,10 @@
                 onclick={(e) => {
                   e.preventDefault();
                   router.navigate(`/category/${category.id}`);
-                }}>{t(category.nameKey)}</a
-              ><span class="title-sep">/</span>{/if}{t(tool.nameKey)}
+                }}
+              >
+                {t(category.nameKey)}
+              </a><span class="title-sep">/</span>{/if}{t(tool.nameKey)}
           </h1>
           <p class="tool-desc">{t(tool.descKey)}</p>
         </div>
@@ -101,16 +103,12 @@
 
     <div class="tool-actions">
       <button type="button" class="btn btn-sm" onclick={shareLink}>
-        <Icon name={linkCopied ? 'check' : 'share'} size={14} />
-        <span>{linkCopied ? t('common.linkCopied') : t('common.shareLink')}</span>
+        <Icon name={linkCopied ? "check" : "share"} size={14} />
+        <span>{linkCopied ? t("common.linkCopied") : t("common.shareLink")}</span>
       </button>
-      <button
-        type="button"
-        class="btn btn-sm"
-        onclick={() => (historyOpen = true)}
-      >
+      <button type="button" class="btn btn-sm" onclick={() => (historyOpen = true)}>
         <Icon name="history" size={14} />
-        <span>{t('common.history')}</span>
+        <span>{t("common.history")}</span>
         {#if toolHistoryCount > 0}
           <span class="badge">{toolHistoryCount}</span>
         {/if}
@@ -120,10 +118,10 @@
         class="btn btn-sm"
         class:fav-active={isFav}
         onclick={() => historyStore.toggleFavorite(tool.id)}
-        title={isFav ? t('common.unfavorite') : t('common.favorite')}
-        aria-label={isFav ? t('common.unfavorite') : t('common.favorite')}
+        title={isFav ? t("common.unfavorite") : t("common.favorite")}
+        aria-label={isFav ? t("common.unfavorite") : t("common.favorite")}
       >
-        <Icon name={isFav ? 'star-filled' : 'star'} size={14} />
+        <Icon name={isFav ? "star-filled" : "star"} size={14} />
       </button>
     </div>
   </div>
@@ -131,7 +129,7 @@
   {#if loading}
     <div class="panel loading-box">
       <div class="spinner"></div>
-      <span>{t('common.loadingTool')}</span>
+      <span>{t("common.loadingTool")}</span>
     </div>
   {:else if loadError}
     <div class="alert alert-error">{loadError}</div>
@@ -141,12 +139,7 @@
     {/key}
   {/if}
 
-  <HistoryDrawer
-    toolId={tool.id}
-    open={historyOpen}
-    onclose={() => (historyOpen = false)}
-    onrestore={handleRestore}
-  />
+  <HistoryDrawer toolId={tool.id} open={historyOpen} onclose={() => (historyOpen = false)} onrestore={handleRestore} />
 {/if}
 
 <style>

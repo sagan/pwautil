@@ -1,17 +1,17 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
-  import QRCode from 'qrcode';
-  import jsQR from 'jsqr';
-  import Icon from '../../lib/components/Icon.svelte';
-  import CopyButton from '../../lib/components/CopyButton.svelte';
-  import { createToolParams } from '../../lib/router/router.svelte';
-  import { historyStore } from '../../lib/storage/history.svelte';
-  import { t } from '../../lib/i18n/i18n.svelte';
+  import { onDestroy } from "svelte";
+  import QRCode from "qrcode";
+  import jsQR from "jsqr";
+  import Icon from "../../lib/components/Icon.svelte";
+  import CopyButton from "../../lib/components/CopyButton.svelte";
+  import { createToolParams } from "../../lib/router/router.svelte";
+  import { historyStore } from "../../lib/storage/history.svelte";
+  import { t } from "../../lib/i18n/i18n.svelte";
 
-  type Mode = 'generate' | 'scan';
-  type ErrorCorrection = 'L' | 'M' | 'Q' | 'H';
+  type Mode = "generate" | "scan";
+  type ErrorCorrection = "L" | "M" | "Q" | "H";
 
-  const SAMPLE_TEXT = 'https://pwautil.app';
+  const SAMPLE_TEXT = "https://pwautil.app";
 
   const params = createToolParams<{
     mode: Mode;
@@ -22,18 +22,18 @@
     fg: string;
     bg: string;
   }>({
-    mode: 'generate',
-    text: '',
-    ec: 'M',
+    mode: "generate",
+    text: "",
+    ec: "M",
     size: 256,
     margin: 2,
-    fg: '#000000',
-    bg: '#ffffff',
+    fg: "#000000",
+    bg: "#ffffff",
   });
 
   // Generator state
   let qrCanvas = $state<HTMLCanvasElement | null>(null);
-  let genError = $state('');
+  let genError = $state("");
   let imageCopied = $state(false);
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -41,10 +41,10 @@
   let previewCanvas = $state<HTMLCanvasElement | null>(null);
   let videoEl = $state<HTMLVideoElement | null>(null);
   let hasPreview = $state(false);
-  let scanResult = $state('');
-  let scanError = $state('');
+  let scanResult = $state("");
+  let scanError = $state("");
   let cameraActive = $state(false);
-  let facingMode = $state<'environment' | 'user'>('environment');
+  let facingMode = $state<"environment" | "user">("environment");
 
   let mediaStream: MediaStream | null = null;
   let rafId: number | null = null;
@@ -54,12 +54,12 @@
   // Generate QR code whenever inputs change
   $effect(() => {
     params.syncToUrl();
-    if (params.state.mode !== 'generate') return;
+    if (params.state.mode !== "generate") return;
 
     const text = params.state.text;
     const canvas = qrCanvas;
     if (!text || !canvas) {
-      genError = '';
+      genError = "";
       return;
     }
 
@@ -72,15 +72,15 @@
       width: size,
       margin,
       color: {
-        dark: params.state.fg || '#000000',
-        light: params.state.bg || '#ffffff',
+        dark: params.state.fg || "#000000",
+        light: params.state.bg || "#ffffff",
       },
     })
       .then(() => {
         if (cancelled) return;
-        genError = '';
-        historyStore.recordDebounced('qr-code', {
-          summary: `${t('qr.tabGenerate')}: ${text.slice(0, 40)}`,
+        genError = "";
+        historyStore.recordDebounced("qr-code", {
+          summary: `${t("qr.tabGenerate")}: ${text.slice(0, 40)}`,
           inputPreview: text,
           outputPreview: `${size}×${size}px (${params.state.ec})`,
           params: { ...params.state },
@@ -99,7 +99,7 @@
 
   // Stop camera if user switches away from scan mode
   $effect(() => {
-    if (params.state.mode !== 'scan' && cameraActive) {
+    if (params.state.mode !== "scan" && cameraActive) {
       stopCamera();
     }
   });
@@ -111,9 +111,9 @@
 
   function downloadPng() {
     if (!qrCanvas || !params.state.text) return;
-    const a = document.createElement('a');
-    a.href = qrCanvas.toDataURL('image/png');
-    a.download = 'qrcode.png';
+    const a = document.createElement("a");
+    a.href = qrCanvas.toDataURL("image/png");
+    a.download = "qrcode.png";
     a.click();
   }
 
@@ -123,20 +123,20 @@
       const size = Math.min(512, Math.max(128, Number(params.state.size) || 256));
       const margin = Math.min(8, Math.max(0, Number(params.state.margin) || 0));
       const svg = await QRCode.toString(params.state.text, {
-        type: 'svg',
+        type: "svg",
         errorCorrectionLevel: params.state.ec,
         width: size,
         margin,
         color: {
-          dark: params.state.fg || '#000000',
-          light: params.state.bg || '#ffffff',
+          dark: params.state.fg || "#000000",
+          light: params.state.bg || "#ffffff",
         },
       });
-      const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+      const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
       const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
+      const a = document.createElement("a");
       a.href = url;
-      a.download = 'qrcode.svg';
+      a.download = "qrcode.svg";
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
@@ -147,9 +147,9 @@
   async function copyQrImage() {
     if (!qrCanvas || !params.state.text) return;
     try {
-      const blob = await new Promise<Blob | null>((resolve) => qrCanvas?.toBlob(resolve, 'image/png'));
+      const blob = await new Promise<Blob | null>((resolve) => qrCanvas?.toBlob(resolve, "image/png"));
       if (!blob || !navigator.clipboard?.write) return;
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
       imageCopied = true;
       if (copyTimer) clearTimeout(copyTimer);
       copyTimer = setTimeout(() => {
@@ -161,14 +161,17 @@
   }
 
   function resetColors() {
-    params.state.fg = '#000000';
-    params.state.bg = '#ffffff';
+    params.state.fg = "#000000";
+    params.state.bg = "#ffffff";
   }
 
   // --- Scanner logic ---
-  function drawBoundingBox(ctx: CanvasRenderingContext2D, loc: ReturnType<typeof jsQR> extends infer R ? (R extends { location: infer L } ? L : never) : never) {
+  function drawBoundingBox(
+    ctx: CanvasRenderingContext2D,
+    loc: ReturnType<typeof jsQR> extends infer R ? (R extends { location: infer L } ? L : never) : never,
+  ) {
     ctx.save();
-    ctx.strokeStyle = '#22c55e';
+    ctx.strokeStyle = "#22c55e";
     ctx.lineWidth = Math.max(3, Math.round(ctx.canvas.width / 120));
     ctx.beginPath();
     ctx.moveTo(loc.topLeftCorner.x, loc.topLeftCorner.y);
@@ -180,10 +183,15 @@
     ctx.restore();
   }
 
-  async function decodeImageSource(source: HTMLImageElement | HTMLVideoElement, width: number, height: number, sourceLabel: string) {
+  async function decodeImageSource(
+    source: HTMLImageElement | HTMLVideoElement,
+    width: number,
+    height: number,
+    sourceLabel: string,
+  ) {
     hasPreview = true;
-    scanError = '';
-    scanResult = '';
+    scanError = "";
+    scanResult = "";
 
     // Wait a microtask if previewCanvas was just mounted
     await Promise.resolve();
@@ -192,12 +200,12 @@
 
     canvas.width = width;
     canvas.height = height;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) return;
 
     ctx.drawImage(source, 0, 0, width, height);
     const imageData = ctx.getImageData(0, 0, width, height);
-    const code = jsQR(imageData.data, width, height, { inversionAttempts: 'attemptBoth' });
+    const code = jsQR(imageData.data, width, height, { inversionAttempts: "attemptBoth" });
 
     if (code && code.data) {
       drawBoundingBox(ctx, code.location);
@@ -206,10 +214,16 @@
     }
 
     // Fallback to native BarcodeDetector if available
-    if ('BarcodeDetector' in window) {
+    if ("BarcodeDetector" in window) {
       try {
-        const Detector = (window as unknown as { BarcodeDetector: new (opts: { formats: string[] }) => { detect: (img: ImageBitmapSource) => Promise<{ rawValue: string }[]> } }).BarcodeDetector;
-        const detector = new Detector({ formats: ['qr_code'] });
+        const Detector = (
+          window as unknown as {
+            BarcodeDetector: new (opts: { formats: string[] }) => {
+              detect: (img: ImageBitmapSource) => Promise<{ rawValue: string }[]>;
+            };
+          }
+        ).BarcodeDetector;
+        const detector = new Detector({ formats: ["qr_code"] });
         const detected = await detector.detect(canvas);
         if (detected.length > 0 && detected[0].rawValue) {
           recordScanSuccess(detected[0].rawValue, sourceLabel);
@@ -220,22 +234,22 @@
       }
     }
 
-    scanError = t('qr.noQrFound');
+    scanError = t("qr.noQrFound");
   }
 
   function recordScanSuccess(data: string, sourceLabel: string) {
     scanResult = data;
-    scanError = '';
-    historyStore.recordDebounced('qr-code', {
-      summary: `${t('qr.tabScan')} (${sourceLabel}): ${data.slice(0, 40)}`,
+    scanError = "";
+    historyStore.recordDebounced("qr-code", {
+      summary: `${t("qr.tabScan")} (${sourceLabel}): ${data.slice(0, 40)}`,
       inputPreview: sourceLabel,
       outputPreview: data,
-      params: { ...params.state, mode: 'scan' },
+      params: { ...params.state, mode: "scan" },
     });
   }
 
   async function handleImageFile(file: File | undefined) {
-    if (!file || !file.type.startsWith('image/')) return;
+    if (!file || !file.type.startsWith("image/")) return;
     stopCamera();
     const url = URL.createObjectURL(file);
     try {
@@ -253,7 +267,7 @@
   function handleFileInput(e: Event) {
     const input = e.target as HTMLInputElement;
     handleImageFile(input.files?.[0]);
-    input.value = '';
+    input.value = "";
   }
 
   function handleDrop(e: DragEvent) {
@@ -263,11 +277,11 @@
   }
 
   function handlePaste(e: ClipboardEvent) {
-    if (params.state.mode !== 'scan') return;
+    if (params.state.mode !== "scan") return;
     const items = e.clipboardData?.items;
     if (!items) return;
     for (const item of items) {
-      if (item.type.startsWith('image/')) {
+      if (item.type.startsWith("image/")) {
         const file = item.getAsFile();
         if (file) {
           e.preventDefault();
@@ -279,12 +293,12 @@
   }
 
   async function startCamera() {
-    scanError = '';
-    scanResult = '';
+    scanError = "";
+    scanResult = "";
     hasPreview = false;
 
     if (!navigator.mediaDevices?.getUserMedia) {
-      scanError = t('qr.cameraUnsupported');
+      scanError = t("qr.cameraUnsupported");
       return;
     }
 
@@ -305,7 +319,7 @@
     } catch (err) {
       stopCamera();
       const msg = err instanceof Error ? err.message : String(err);
-      scanError = t('qr.cameraError', { msg });
+      scanError = t("qr.cameraError", { msg });
     }
   }
 
@@ -327,7 +341,7 @@
   }
 
   function switchCamera() {
-    facingMode = facingMode === 'environment' ? 'user' : 'environment';
+    facingMode = facingMode === "environment" ? "user" : "environment";
     if (cameraActive) {
       startCamera();
     }
@@ -341,14 +355,14 @@
       const w = videoEl.videoWidth;
       const h = videoEl.videoHeight;
       if (w > 0 && h > 0) {
-        if (!offscreenCanvas) offscreenCanvas = document.createElement('canvas');
+        if (!offscreenCanvas) offscreenCanvas = document.createElement("canvas");
         offscreenCanvas.width = w;
         offscreenCanvas.height = h;
-        const ctx = offscreenCanvas.getContext('2d', { willReadFrequently: true });
+        const ctx = offscreenCanvas.getContext("2d", { willReadFrequently: true });
         if (ctx) {
           ctx.drawImage(videoEl, 0, 0, w, h);
           const imageData = ctx.getImageData(0, 0, w, h);
-          const code = jsQR(imageData.data, w, h, { inversionAttempts: 'attemptBoth' });
+          const code = jsQR(imageData.data, w, h, { inversionAttempts: "attemptBoth" });
           if (code && code.data) {
             // Freeze frame onto preview canvas and stop camera
             hasPreview = true;
@@ -356,7 +370,7 @@
               if (previewCanvas) {
                 previewCanvas.width = w;
                 previewCanvas.height = h;
-                const pCtx = previewCanvas.getContext('2d');
+                const pCtx = previewCanvas.getContext("2d");
                 if (pCtx) {
                   pCtx.drawImage(offscreenCanvas!, 0, 0);
                   drawBoundingBox(pCtx, code.location);
@@ -364,7 +378,7 @@
               }
             });
             stopCamera();
-            recordScanSuccess(code.data, 'Camera');
+            recordScanSuccess(code.data, "Camera");
             return;
           }
         }
@@ -378,45 +392,45 @@
     const w = videoEl.videoWidth;
     const h = videoEl.videoHeight;
     // Copy frame before stopping camera
-    if (!offscreenCanvas) offscreenCanvas = document.createElement('canvas');
+    if (!offscreenCanvas) offscreenCanvas = document.createElement("canvas");
     offscreenCanvas.width = w;
     offscreenCanvas.height = h;
-    const oCtx = offscreenCanvas.getContext('2d');
+    const oCtx = offscreenCanvas.getContext("2d");
     if (!oCtx) return;
     oCtx.drawImage(videoEl, 0, 0, w, h);
 
     stopCamera();
     hasPreview = true;
-    scanError = '';
-    scanResult = '';
+    scanError = "";
+    scanResult = "";
 
     await Promise.resolve();
     const canvas = previewCanvas;
     if (!canvas) return;
     canvas.width = w;
     canvas.height = h;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) return;
     ctx.drawImage(offscreenCanvas, 0, 0);
 
     const imageData = ctx.getImageData(0, 0, w, h);
-    const code = jsQR(imageData.data, w, h, { inversionAttempts: 'attemptBoth' });
+    const code = jsQR(imageData.data, w, h, { inversionAttempts: "attemptBoth" });
     if (code && code.data) {
       drawBoundingBox(ctx, code.location);
-      recordScanSuccess(code.data, 'Camera Photo');
+      recordScanSuccess(code.data, "Camera Photo");
     } else {
-      scanError = t('qr.noQrFound');
+      scanError = t("qr.noQrFound");
     }
   }
 
   let detectedUrl = $derived.by(() => {
     const trimmed = scanResult.trim();
-    if (!trimmed) return '';
+    if (!trimmed) return "";
     try {
       const u = new URL(trimmed);
-      return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : '';
+      return u.protocol === "http:" || u.protocol === "https:" ? u.href : "";
     } catch {
-      return '';
+      return "";
     }
   });
 </script>
@@ -429,84 +443,76 @@
       <button
         type="button"
         role="tab"
-        aria-selected={params.state.mode === 'generate'}
-        class:active={params.state.mode === 'generate'}
-        onclick={() => (params.state.mode = 'generate')}
+        aria-selected={params.state.mode === "generate"}
+        class:active={params.state.mode === "generate"}
+        onclick={() => (params.state.mode = "generate")}
       >
-        {t('qr.tabGenerate')}
+        {t("qr.tabGenerate")}
       </button>
       <button
         type="button"
         role="tab"
-        aria-selected={params.state.mode === 'scan'}
-        class:active={params.state.mode === 'scan'}
-        onclick={() => (params.state.mode = 'scan')}
+        aria-selected={params.state.mode === "scan"}
+        class:active={params.state.mode === "scan"}
+        onclick={() => (params.state.mode = "scan")}
       >
-        {t('qr.tabScan')}
+        {t("qr.tabScan")}
       </button>
     </div>
 
-    {#if params.state.mode === 'generate'}
+    {#if params.state.mode === "generate"}
       <div class="toolbar-spacer"></div>
       <button type="button" class="btn btn-sm" onclick={() => (params.state.text = SAMPLE_TEXT)}>
-        {t('common.sample')}
+        {t("common.sample")}
       </button>
-      <button
-        type="button"
-        class="btn btn-sm"
-        disabled={!params.state.text}
-        onclick={() => (params.state.text = '')}
-      >
-        {t('common.clear')}
+      <button type="button" class="btn btn-sm" disabled={!params.state.text} onclick={() => (params.state.text = "")}>
+        {t("common.clear")}
       </button>
     {/if}
   </div>
 
-  {#if params.state.mode === 'generate'}
+  {#if params.state.mode === "generate"}
     <div class="split-grid">
       <div class="field-group">
         <div class="field-header">
-          <span class="field-label">{t('common.input')}</span>
+          <span class="field-label">{t("common.input")}</span>
           <CopyButton text={params.state.text} />
         </div>
-        <textarea
-          class="textarea mono"
-          placeholder={t('qr.inputPlaceholder')}
-          bind:value={params.state.text}
+        <textarea class="textarea mono" placeholder={t("qr.inputPlaceholder")} bind:value={params.state.text}
         ></textarea>
 
         <div class="options-grid">
           <label class="opt-item">
-            <span>{t('qr.errorCorrection')}</span>
+            <span>{t("qr.errorCorrection")}</span>
             <select class="select" bind:value={params.state.ec}>
-              <option value="L">{t('qr.ecL')}</option>
-              <option value="M">{t('qr.ecM')}</option>
-              <option value="Q">{t('qr.ecQ')}</option>
-              <option value="H">{t('qr.ecH')}</option>
+              <option value="L">{t("qr.ecL")}</option>
+              <option value="M">{t("qr.ecM")}</option>
+              <option value="Q">{t("qr.ecQ")}</option>
+              <option value="H">{t("qr.ecH")}</option>
             </select>
           </label>
 
           <label class="opt-item">
-            <span>{t('qr.size')} ({params.state.size}px)</span>
+            <span>{t("qr.size")} ({params.state.size}px)</span>
             <input type="range" min="128" max="512" step="16" bind:value={params.state.size} />
           </label>
 
           <label class="opt-item">
-            <span>{t('qr.margin')} ({params.state.margin})</span>
+            <span>{t("qr.margin")} ({params.state.margin})</span>
             <input type="range" min="0" max="6" step="1" bind:value={params.state.margin} />
           </label>
 
           <div class="opt-colors">
             <label class="color-pick">
-              <span>{t('qr.fgColor')}</span>
+              <span>{t("qr.fgColor")}</span>
               <input type="color" bind:value={params.state.fg} />
             </label>
             <label class="color-pick">
-              <span>{t('qr.bgColor')}</span>
+              <span>{t("qr.bgColor")}</span>
               <input type="color" bind:value={params.state.bg} />
             </label>
             <button type="button" class="btn btn-sm btn-ghost" onclick={resetColors}>
-              {t('common.reset')}
+              {t("common.reset")}
             </button>
           </div>
         </div>
@@ -514,19 +520,19 @@
 
       <div class="field-group">
         <div class="field-header">
-          <span class="field-label">{t('common.output')}</span>
+          <span class="field-label">{t("common.output")}</span>
           <div class="action-row">
             <button type="button" class="btn btn-sm" disabled={!params.state.text} onclick={copyQrImage}>
-              <Icon name={imageCopied ? 'check' : 'copy'} size={14} />
-              <span>{imageCopied ? t('qr.imageCopied') : t('qr.copyImage')}</span>
+              <Icon name={imageCopied ? "check" : "copy"} size={14} />
+              <span>{imageCopied ? t("qr.imageCopied") : t("qr.copyImage")}</span>
             </button>
             <button type="button" class="btn btn-sm" disabled={!params.state.text} onclick={downloadSvg}>
               <Icon name="download" size={14} />
-              <span>{t('qr.downloadSvg')}</span>
+              <span>{t("qr.downloadSvg")}</span>
             </button>
             <button type="button" class="btn btn-primary btn-sm" disabled={!params.state.text} onclick={downloadPng}>
               <Icon name="download" size={14} />
-              <span>{t('qr.downloadPng')}</span>
+              <span>{t("qr.downloadPng")}</span>
             </button>
           </div>
         </div>
@@ -537,7 +543,7 @@
           {:else}
             <div class="empty-hint">
               <Icon name="qr-code" size={44} />
-              <p>{t('qr.emptyHint')}</p>
+              <p>{t("qr.emptyHint")}</p>
             </div>
           {/if}
         </div>
@@ -554,8 +560,8 @@
         <input type="file" accept="image/*" onchange={handleFileInput} />
         <Icon name="upload" size={22} />
         <div class="drop-text">
-          <strong>{t('qr.uploadTitle')}</strong>
-          <span>{t('qr.uploadHint')}</span>
+          <strong>{t("qr.uploadTitle")}</strong>
+          <span>{t("qr.uploadHint")}</span>
         </div>
       </label>
 
@@ -563,27 +569,27 @@
         {#if !cameraActive}
           <button type="button" class="btn btn-primary" onclick={startCamera}>
             <Icon name="camera" size={16} />
-            <span>{t('qr.openCamera')}</span>
+            <span>{t("qr.openCamera")}</span>
           </button>
         {:else}
           <button type="button" class="btn btn-primary" onclick={capturePhoto}>
             <Icon name="camera" size={16} />
-            <span>{t('qr.capturePhoto')}</span>
+            <span>{t("qr.capturePhoto")}</span>
           </button>
           <button type="button" class="btn" onclick={switchCamera}>
             <Icon name="refresh" size={15} />
-            <span>{t('qr.switchCamera')}</span>
+            <span>{t("qr.switchCamera")}</span>
           </button>
           <button type="button" class="btn btn-danger" onclick={stopCamera}>
             <Icon name="x" size={15} />
-            <span>{t('qr.closeCamera')}</span>
+            <span>{t("qr.closeCamera")}</span>
           </button>
         {/if}
 
         {#if hasPreview && !cameraActive}
           <button type="button" class="btn" onclick={startCamera}>
             <Icon name="camera" size={15} />
-            <span>{t('qr.retake')}</span>
+            <span>{t("qr.retake")}</span>
           </button>
         {/if}
       </div>
@@ -593,7 +599,7 @@
       <div class="media-stage">
         <!-- svelte-ignore a11y_media_has_caption -->
         <video bind:this={videoEl} playsinline muted class="camera-video"></video>
-        <p class="stage-hint">{t('qr.scanningHint')}</p>
+        <p class="stage-hint">{t("qr.scanningHint")}</p>
       </div>
     {:else if hasPreview}
       <div class="media-stage">
@@ -608,17 +614,12 @@
     {#if scanResult}
       <div class="result-box">
         <div class="field-header">
-          <span class="field-label">{t('qr.scanResult')}</span>
+          <span class="field-label">{t("qr.scanResult")}</span>
           <div class="action-row">
             {#if detectedUrl}
-              <a
-                href={detectedUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                class="btn btn-primary btn-sm"
-              >
+              <a href={detectedUrl} target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">
                 <Icon name="link" size={14} />
-                <span>{t('qr.openLink')}</span>
+                <span>{t("qr.openLink")}</span>
               </a>
             {/if}
             <CopyButton text={scanResult} />
@@ -666,7 +667,7 @@
     color: var(--text-secondary);
   }
 
-  .color-pick input[type='color'] {
+  .color-pick input[type="color"] {
     width: 30px;
     height: 26px;
     padding: 0;
@@ -734,7 +735,9 @@
     color: var(--text-secondary);
     cursor: pointer;
     text-align: center;
-    transition: border-color 0.15s, background 0.15s;
+    transition:
+      border-color 0.15s,
+      background 0.15s;
   }
 
   .drop-zone:hover {

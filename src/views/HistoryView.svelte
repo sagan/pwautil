@@ -1,18 +1,18 @@
 <script lang="ts">
-  import Icon from '../lib/components/Icon.svelte';
-  import { historyStore, type HistoryEntry } from '../lib/storage/history.svelte';
-  import { getToolById, TOOLS } from '../lib/tools/registry';
-  import { router } from '../lib/router/router.svelte';
-  import { i18n, t } from '../lib/i18n/i18n.svelte';
-  import { formatRelativeTime } from '../lib/utils/clipboard';
+  import Icon from "../lib/components/Icon.svelte";
+  import { historyStore, type HistoryEntry } from "../lib/storage/history.svelte";
+  import { getToolById, TOOLS } from "../lib/tools/registry";
+  import { router } from "../lib/router/router.svelte";
+  import { i18n, t } from "../lib/i18n/i18n.svelte";
+  import { formatRelativeTime } from "../lib/utils/clipboard";
 
-  let selectedToolId = $state('all');
-  let query = $state('');
+  let selectedToolId = $state("all");
+  let query = $state("");
 
   let filtered = $derived.by(() => {
     const q = query.trim().toLowerCase();
     return historyStore.entries.filter((e) => {
-      if (selectedToolId !== 'all' && e.toolId !== selectedToolId) return false;
+      if (selectedToolId !== "all" && e.toolId !== selectedToolId) return false;
       if (!q) return true;
       return (
         e.summary.toLowerCase().includes(q) ||
@@ -29,45 +29,40 @@
 
   function clearAll() {
     if (historyStore.entries.length === 0) return;
-    if (confirm(t('common.confirmClearAll'))) {
-      historyStore.clearAll(selectedToolId === 'all' ? undefined : selectedToolId);
+    if (confirm(t("common.confirmClearAll"))) {
+      historyStore.clearAll(selectedToolId === "all" ? undefined : selectedToolId);
     }
   }
 </script>
 
 <div class="page-header">
   <div>
-    <h1>{t('nav.history')}</h1>
-    <p>{t('common.noHistoryHint')}</p>
+    <h1>{t("nav.history")}</h1>
+    <p>{t("common.noHistoryHint")}</p>
   </div>
   {#if historyStore.entries.length > 0}
     <button type="button" class="btn btn-danger btn-sm" onclick={clearAll}>
       <Icon name="trash" size={14} />
-      <span>{t('common.clearAll')}</span>
+      <span>{t("common.clearAll")}</span>
     </button>
   {/if}
 </div>
 
 <div class="toolbar">
   <select class="select filter-select" bind:value={selectedToolId}>
-    <option value="all">{t('common.allTools')}</option>
+    <option value="all">{t("common.allTools")}</option>
     {#each TOOLS as tool}
       <option value={tool.id}>{t(tool.nameKey)}</option>
     {/each}
   </select>
-  <input
-    type="search"
-    class="input filter-input"
-    placeholder={t('nav.searchShort')}
-    bind:value={query}
-  />
+  <input type="search" class="input filter-input" placeholder={t("nav.searchShort")} bind:value={query} />
 </div>
 
 {#if filtered.length === 0}
   <div class="panel empty-state">
     <Icon name="history" size={34} />
-    <h3>{t('common.noHistory')}</h3>
-    <p>{t('common.noHistoryHint')}</p>
+    <h3>{t("common.noHistory")}</h3>
+    <p>{t("common.noHistoryHint")}</p>
   </div>
 {:else}
   <div class="history-grid">
@@ -90,26 +85,26 @@
 
         {#if entry.inputPreview}
           <div class="preview">
-            <span class="label">{t('common.input')}</span>
+            <span class="label">{t("common.input")}</span>
             <code class="mono">{entry.inputPreview}</code>
           </div>
         {/if}
         {#if entry.outputPreview}
           <div class="preview">
-            <span class="label">{t('common.output')}</span>
+            <span class="label">{t("common.output")}</span>
             <code class="mono">{entry.outputPreview}</code>
           </div>
         {/if}
 
         <div class="card-actions">
           <button type="button" class="btn btn-sm btn-primary" onclick={() => restoreEntry(entry)}>
-            {t('common.restore')}
+            {t("common.restore")}
           </button>
           <button
             type="button"
             class="btn btn-sm btn-ghost"
             onclick={() => historyStore.remove(entry.id)}
-            aria-label={t('common.delete')}
+            aria-label={t("common.delete")}
           >
             <Icon name="trash" size={14} />
           </button>

@@ -1,14 +1,14 @@
 <script lang="ts">
-  import CopyButton from '../../lib/components/CopyButton.svelte';
-  import { createToolParams } from '../../lib/router/router.svelte';
-  import { historyStore } from '../../lib/storage/history.svelte';
-  import { i18n, t } from '../../lib/i18n/i18n.svelte';
-  import { formatRelativeTime } from '../../lib/utils/clipboard';
+  import CopyButton from "../../lib/components/CopyButton.svelte";
+  import { createToolParams } from "../../lib/router/router.svelte";
+  import { historyStore } from "../../lib/storage/history.svelte";
+  import { i18n, t } from "../../lib/i18n/i18n.svelte";
+  import { formatRelativeTime } from "../../lib/utils/clipboard";
 
   const params = createToolParams({
-    ts: '',
-    unit: 'auto',
-    dateStr: '',
+    ts: "",
+    unit: "auto",
+    dateStr: "",
   });
 
   let nowMs = $state(Date.now());
@@ -24,15 +24,15 @@
     const raw = params.state.ts.trim();
     if (!raw) return null;
     const num = Number(raw);
-    if (!Number.isFinite(num)) return { error: 'Invalid number' };
+    if (!Number.isFinite(num)) return { error: "Invalid number" };
     let ms = num;
-    if (params.state.unit === 's' || (params.state.unit === 'auto' && Math.abs(num) < 1e11)) {
+    if (params.state.unit === "s" || (params.state.unit === "auto" && Math.abs(num) < 1e11)) {
       ms = num * 1000;
     }
     const d = new Date(ms);
-    if (Number.isNaN(d.getTime())) return { error: 'Out of range date' };
+    if (Number.isNaN(d.getTime())) return { error: "Out of range date" };
     return {
-      error: '',
+      error: "",
       local: d.toLocaleString(),
       utc: d.toUTCString(),
       iso: d.toISOString(),
@@ -46,9 +46,9 @@
     const raw = params.state.dateStr.trim();
     if (!raw) return null;
     const d = new Date(raw);
-    if (Number.isNaN(d.getTime())) return { error: 'Invalid date format' };
+    if (Number.isNaN(d.getTime())) return { error: "Invalid date format" };
     return {
-      error: '',
+      error: "",
       sec: Math.floor(d.getTime() / 1000),
       ms: d.getTime(),
       iso: d.toISOString(),
@@ -58,7 +58,7 @@
   $effect(() => {
     params.syncToUrl();
     if (tsResult && !tsResult.error && tsResult.iso) {
-      historyStore.recordDebounced('timestamp', {
+      historyStore.recordDebounced("timestamp", {
         summary: `Timestamp ${params.state.ts}`,
         inputPreview: params.state.ts,
         outputPreview: tsResult.iso,
@@ -70,44 +70,38 @@
   function fillNow() {
     const now = new Date();
     params.state.ts = String(Math.floor(now.getTime() / 1000));
-    params.state.dateStr = now.toISOString().slice(0, 19).replace('T', ' ');
+    params.state.dateStr = now.toISOString().slice(0, 19).replace("T", " ");
   }
 </script>
 
 <div class="panel now-banner">
   <div>
-    <div class="field-label">{t('ts.now')}</div>
+    <div class="field-label">{t("ts.now")}</div>
     <div class="now-grid mono">
       <div class="now-item">
-        <span>{t('ts.seconds')}: <strong>{Math.floor(nowMs / 1000)}</strong></span>
+        <span>{t("ts.seconds")}: <strong>{Math.floor(nowMs / 1000)}</strong></span>
         <CopyButton text={String(Math.floor(nowMs / 1000))} />
       </div>
       <div class="now-item">
-        <span>{t('ts.milliseconds')}: <strong>{nowMs}</strong></span>
+        <span>{t("ts.milliseconds")}: <strong>{nowMs}</strong></span>
         <CopyButton text={String(nowMs)} />
       </div>
     </div>
   </div>
   <button type="button" class="btn btn-primary btn-sm" onclick={fillNow}>
-    {t('ts.useNow')}
+    {t("ts.useNow")}
   </button>
 </div>
 
 <div class="split-grid" style="margin-top: 14px">
   <div class="panel">
-    <h3 class="card-title">{t('ts.toDate')}</h3>
+    <h3 class="card-title">{t("ts.toDate")}</h3>
     <div class="toolbar">
-      <input
-        type="text"
-        class="input mono"
-        style="flex:1"
-        placeholder="1735689600"
-        bind:value={params.state.ts}
-      />
+      <input type="text" class="input mono" style="flex:1" placeholder="1735689600" bind:value={params.state.ts} />
       <select class="select" style="width:auto" bind:value={params.state.unit}>
         <option value="auto">Auto</option>
-        <option value="s">{t('ts.seconds')}</option>
-        <option value="ms">{t('ts.milliseconds')}</option>
+        <option value="s">{t("ts.seconds")}</option>
+        <option value="ms">{t("ts.milliseconds")}</option>
       </select>
     </div>
 
@@ -116,23 +110,23 @@
     {:else if tsResult}
       <table class="kv-table mono">
         <tbody>
-          <tr><th>{t('ts.localTime')}</th><td>{tsResult.local}</td></tr>
-          <tr><th>{t('ts.utcTime')}</th><td>{tsResult.utc}</td></tr>
+          <tr><th>{t("ts.localTime")}</th><td>{tsResult.local}</td></tr>
+          <tr><th>{t("ts.utcTime")}</th><td>{tsResult.utc}</td></tr>
           <tr>
-            <th>{t('ts.isoTime')}</th>
+            <th>{t("ts.isoTime")}</th>
             <td class="cell-copy">
               <span>{tsResult.iso}</span>
-              <CopyButton text={tsResult.iso ?? ''} />
+              <CopyButton text={tsResult.iso ?? ""} />
             </td>
           </tr>
-          <tr><th>{t('ts.relative')}</th><td>{tsResult.relative}</td></tr>
+          <tr><th>{t("ts.relative")}</th><td>{tsResult.relative}</td></tr>
         </tbody>
       </table>
     {/if}
   </div>
 
   <div class="panel">
-    <h3 class="card-title">{t('ts.toTimestamp')}</h3>
+    <h3 class="card-title">{t("ts.toTimestamp")}</h3>
     <div class="toolbar">
       <input
         type="text"
@@ -148,20 +142,20 @@
       <table class="kv-table mono">
         <tbody>
           <tr>
-            <th>{t('ts.seconds')}</th>
+            <th>{t("ts.seconds")}</th>
             <td class="cell-copy">
               <span>{dateResult.sec}</span>
               <CopyButton text={String(dateResult.sec)} />
             </td>
           </tr>
           <tr>
-            <th>{t('ts.milliseconds')}</th>
+            <th>{t("ts.milliseconds")}</th>
             <td class="cell-copy">
               <span>{dateResult.ms}</span>
               <CopyButton text={String(dateResult.ms)} />
             </td>
           </tr>
-          <tr><th>{t('ts.isoTime')}</th><td>{dateResult.iso}</td></tr>
+          <tr><th>{t("ts.isoTime")}</th><td>{dateResult.iso}</td></tr>
         </tbody>
       </table>
     {/if}

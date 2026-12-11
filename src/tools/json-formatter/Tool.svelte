@@ -1,37 +1,37 @@
 <script lang="ts">
-  import CopyButton from '../../lib/components/CopyButton.svelte';
-  import { createToolParams } from '../../lib/router/router.svelte';
-  import { historyStore } from '../../lib/storage/history.svelte';
-  import { t } from '../../lib/i18n/i18n.svelte';
-  import { formatBytes } from '../../lib/utils/clipboard';
+  import CopyButton from "../../lib/components/CopyButton.svelte";
+  import { createToolParams } from "../../lib/router/router.svelte";
+  import { historyStore } from "../../lib/storage/history.svelte";
+  import { t } from "../../lib/i18n/i18n.svelte";
+  import { formatBytes } from "../../lib/utils/clipboard";
   import {
     convertData,
     type DataFormat,
     type FormatMode,
     type IndentOption,
     type InputFormatOption,
-  } from '../../lib/formats';
-  import TreeView from './TreeView.svelte';
+  } from "../../lib/formats";
+  import TreeView from "./TreeView.svelte";
 
   const FORMATS: { id: DataFormat; label: string; ext: string; mime: string }[] = [
-    { id: 'json', label: 'JSON', ext: 'json', mime: 'application/json' },
-    { id: 'yaml', label: 'YAML', ext: 'yaml', mime: 'application/yaml' },
-    { id: 'toml', label: 'TOML', ext: 'toml', mime: 'application/toml' },
-    { id: 'xml', label: 'XML', ext: 'xml', mime: 'application/xml' },
-    { id: 'csv', label: 'CSV', ext: 'csv', mime: 'text/csv' },
+    { id: "json", label: "JSON", ext: "json", mime: "application/json" },
+    { id: "yaml", label: "YAML", ext: "yaml", mime: "application/yaml" },
+    { id: "toml", label: "TOML", ext: "toml", mime: "application/toml" },
+    { id: "xml", label: "XML", ext: "xml", mime: "application/xml" },
+    { id: "csv", label: "CSV", ext: "csv", mime: "text/csv" },
   ];
 
   const SAMPLES: Record<DataFormat, string> = {
     json: JSON.stringify(
       {
-        name: 'PWAUtil',
-        version: '2.0.0',
+        name: "PWAUtil",
+        version: "2.0.0",
         offline: true,
-        features: ['JSON', 'YAML', 'TOML', 'XML', 'CSV'],
-        meta: { privacy: '100% local', author: 'browser' },
+        features: ["JSON", "YAML", "TOML", "XML", "CSV"],
+        meta: { privacy: "100% local", author: "browser" },
       },
       null,
-      2
+      2,
     ),
     yaml: `name: PWAUtil
 version: "2.0.0"
@@ -68,44 +68,39 @@ author = "browser"`,
   };
 
   const params = createToolParams({
-    input: '',
-    inputFormat: 'auto',
-    targetFormat: 'json',
-    mode: 'format',
-    indent: '2',
+    input: "",
+    inputFormat: "auto",
+    targetFormat: "json",
+    mode: "format",
+    indent: "2",
     sortKeys: false,
-    csvDelimiter: ',',
+    csvDelimiter: ",",
   });
 
-  let viewMode = $state<'code' | 'tree'>('code');
+  let viewMode = $state<"code" | "tree">("code");
   let dragOver = $state(false);
   let fileInputEl = $state<HTMLInputElement | null>(null);
 
   let safeInputFormat = $derived<InputFormatOption>(
-    params.state.inputFormat === 'auto' || FORMATS.some((f) => f.id === params.state.inputFormat)
+    params.state.inputFormat === "auto" || FORMATS.some((f) => f.id === params.state.inputFormat)
       ? (params.state.inputFormat as InputFormatOption)
-      : 'auto'
+      : "auto",
   );
 
   let safeTargetFormat = $derived<DataFormat>(
-    FORMATS.some((f) => f.id === params.state.targetFormat)
-      ? (params.state.targetFormat as DataFormat)
-      : 'json'
+    FORMATS.some((f) => f.id === params.state.targetFormat) ? (params.state.targetFormat as DataFormat) : "json",
   );
 
-  let safeMode = $derived<FormatMode>(params.state.mode === 'minify' ? 'minify' : 'format');
+  let safeMode = $derived<FormatMode>(params.state.mode === "minify" ? "minify" : "format");
   let safeIndent = $derived<IndentOption>(
-    params.state.indent === '4' || params.state.indent === 'tab' ? params.state.indent : '2'
+    params.state.indent === "4" || params.state.indent === "tab" ? params.state.indent : "2",
   );
-  let safeDelimiter = $derived<',' | ';' | '\t'>(
-    params.state.csvDelimiter === ';' || params.state.csvDelimiter === '\t'
-      ? params.state.csvDelimiter
-      : ','
+  let safeDelimiter = $derived<"," | ";" | "\t">(
+    params.state.csvDelimiter === ";" || params.state.csvDelimiter === "\t" ? params.state.csvDelimiter : ",",
   );
 
   let supportsIndent = $derived(
-    safeMode === 'format' &&
-      (safeTargetFormat === 'json' || safeTargetFormat === 'yaml' || safeTargetFormat === 'xml')
+    safeMode === "format" && (safeTargetFormat === "json" || safeTargetFormat === "yaml" || safeTargetFormat === "xml"),
   );
 
   let computed = $derived.by(() => {
@@ -129,9 +124,9 @@ author = "browser"`,
       const dstLabel = safeTargetFormat.toUpperCase();
       const actionLabel =
         srcLabel === dstLabel
-          ? `${safeMode === 'minify' ? t('json.minify') : t('json.format')} ${dstLabel}`
+          ? `${safeMode === "minify" ? t("json.minify") : t("json.format")} ${dstLabel}`
           : `${srcLabel} → ${dstLabel}`;
-      historyStore.recordDebounced('json-formatter', {
+      historyStore.recordDebounced("json-formatter", {
         summary: `${actionLabel} (${computed.size})`,
         inputPreview: params.state.input.trim(),
         outputPreview: computed.output,
@@ -141,7 +136,7 @@ author = "browser"`,
   });
 
   function formatLabel(fmt: DataFormat | null): string {
-    return fmt ? fmt.toUpperCase() : '';
+    return fmt ? fmt.toUpperCase() : "";
   }
 
   function swapFormatsAndContent() {
@@ -162,7 +157,7 @@ author = "browser"`,
   }
 
   function loadSample(fmt: DataFormat) {
-    params.state.inputFormat = 'auto';
+    params.state.inputFormat = "auto";
     params.state.input = SAMPLES[fmt];
   }
 
@@ -170,8 +165,8 @@ author = "browser"`,
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        params.state.inputFormat = 'auto';
+      if (typeof reader.result === "string") {
+        params.state.inputFormat = "auto";
         params.state.input = reader.result;
       }
     };
@@ -189,7 +184,7 @@ author = "browser"`,
     const meta = FORMATS.find((f) => f.id === safeTargetFormat) ?? FORMATS[0];
     const blob = new Blob([computed.output], { type: `${meta.mime};charset=utf-8` });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
+    const a = document.createElement("a");
     a.href = url;
     a.download = `data.${meta.ext}`;
     a.click();
@@ -201,14 +196,14 @@ author = "browser"`,
   <!-- Format Conversion Bar -->
   <div class="format-bar">
     <div class="format-group">
-      <span class="field-label">{t('json.inputFormat')}</span>
-      <div class="segmented" role="group" aria-label={t('json.inputFormat')}>
+      <span class="field-label">{t("json.inputFormat")}</span>
+      <div class="segmented" role="group" aria-label={t("json.inputFormat")}>
         <button
           type="button"
-          class:active={safeInputFormat === 'auto'}
-          onclick={() => (params.state.inputFormat = 'auto')}
+          class:active={safeInputFormat === "auto"}
+          onclick={() => (params.state.inputFormat = "auto")}
         >
-          {t('json.auto')}
+          {t("json.auto")}
         </button>
         {#each FORMATS as fmt}
           <button
@@ -225,16 +220,16 @@ author = "browser"`,
     <button
       type="button"
       class="btn btn-sm swap-btn"
-      title={t('json.swap')}
+      title={t("json.swap")}
       onclick={swapFormatsAndContent}
       disabled={!params.state.input.trim()}
     >
-      ⇄ {t('json.swap')}
+      ⇄ {t("json.swap")}
     </button>
 
     <div class="format-group">
-      <span class="field-label">{t('json.targetFormat')}</span>
-      <div class="segmented" role="group" aria-label={t('json.targetFormat')}>
+      <span class="field-label">{t("json.targetFormat")}</span>
+      <div class="segmented" role="group" aria-label={t("json.targetFormat")}>
         {#each FORMATS as fmt}
           <button
             type="button"
@@ -251,52 +246,44 @@ author = "browser"`,
   <!-- Options & Actions Toolbar -->
   <div class="toolbar">
     <div class="segmented">
-      <button
-        type="button"
-        class:active={safeMode === 'format'}
-        onclick={() => (params.state.mode = 'format')}
-      >
-        {t('json.format')}
+      <button type="button" class:active={safeMode === "format"} onclick={() => (params.state.mode = "format")}>
+        {t("json.format")}
       </button>
-      <button
-        type="button"
-        class:active={safeMode === 'minify'}
-        onclick={() => (params.state.mode = 'minify')}
-      >
-        {t('json.minify')}
+      <button type="button" class:active={safeMode === "minify"} onclick={() => (params.state.mode = "minify")}>
+        {t("json.minify")}
       </button>
     </div>
 
     {#if supportsIndent}
-      <select class="select" style="width:auto" bind:value={params.state.indent} aria-label={t('json.indent')}>
-        <option value="2">{t('json.spaces2')}</option>
-        <option value="4">{t('json.spaces4')}</option>
-        <option value="tab">{t('json.tab')}</option>
+      <select class="select" style="width:auto" bind:value={params.state.indent} aria-label={t("json.indent")}>
+        <option value="2">{t("json.spaces2")}</option>
+        <option value="4">{t("json.spaces4")}</option>
+        <option value="tab">{t("json.tab")}</option>
       </select>
     {/if}
 
-    {#if safeTargetFormat === 'csv'}
+    {#if safeTargetFormat === "csv"}
       <select
         class="select"
         style="width:auto"
         bind:value={params.state.csvDelimiter}
-        aria-label={t('json.csvDelimiter')}
+        aria-label={t("json.csvDelimiter")}
       >
-        <option value=",">{t('json.delimComma')}</option>
-        <option value=";">{t('json.delimSemicolon')}</option>
-        <option value={'\t'}>{t('json.delimTab')}</option>
+        <option value=",">{t("json.delimComma")}</option>
+        <option value=";">{t("json.delimSemicolon")}</option>
+        <option value={"\t"}>{t("json.delimTab")}</option>
       </select>
     {/if}
 
     <label class="checkbox-label">
       <input type="checkbox" bind:checked={params.state.sortKeys} />
-      <span>{t('json.sortKeys')}</span>
+      <span>{t("json.sortKeys")}</span>
     </label>
 
     <div class="toolbar-spacer"></div>
 
     <div class="sample-pills">
-      <span class="field-label" style="margin-right:2px">{t('common.sample')}:</span>
+      <span class="field-label" style="margin-right:2px">{t("common.sample")}:</span>
       {#each FORMATS as fmt}
         <button type="button" class="btn btn-sm btn-ghost" onclick={() => loadSample(fmt.id)}>
           {fmt.label}
@@ -305,7 +292,7 @@ author = "browser"`,
     </div>
 
     <button type="button" class="btn btn-sm" onclick={() => params.reset()}>
-      {t('common.clear')}
+      {t("common.clear")}
     </button>
   </div>
 
@@ -316,7 +303,7 @@ author = "browser"`,
       class="field-group drop-zone"
       class:drag-over={dragOver}
       role="region"
-      aria-label={t('common.input')}
+      aria-label={t("common.input")}
       ondragover={(e) => {
         e.preventDefault();
         dragOver = true;
@@ -326,17 +313,17 @@ author = "browser"`,
     >
       <div class="field-header">
         <div class="header-left">
-          <span class="field-label">{t('common.input')}</span>
+          <span class="field-label">{t("common.input")}</span>
           {#if params.state.input.trim() && computed.effectiveInputFormat}
             <span class="badge badge-info">
-              {safeInputFormat === 'auto'
-                ? t('json.detectedAs', { format: formatLabel(computed.effectiveInputFormat) })
+              {safeInputFormat === "auto"
+                ? t("json.detectedAs", { format: formatLabel(computed.effectiveInputFormat) })
                 : formatLabel(computed.effectiveInputFormat)}
             </span>
           {/if}
           {#if params.state.input.trim()}
             <span class="badge" class:badge-success={!computed.error} class:badge-danger={!!computed.error}>
-              {computed.error ? t('common.invalid') : t('common.valid')}
+              {computed.error ? t("common.invalid") : t("common.valid")}
             </span>
           {/if}
         </div>
@@ -349,7 +336,7 @@ author = "browser"`,
             onchange={(e) => handleFile((e.currentTarget as HTMLInputElement).files?.[0])}
           />
           <button type="button" class="btn btn-sm" onclick={() => fileInputEl?.click()}>
-            {t('json.upload')}
+            {t("json.upload")}
           </button>
         </div>
       </div>
@@ -357,32 +344,23 @@ author = "browser"`,
         class="textarea mono editor-area"
         rows="16"
         spellcheck="false"
-        placeholder={t('json.dropHint')}
-        bind:value={params.state.input}
-      ></textarea>
+        placeholder={t("json.dropHint")}
+        bind:value={params.state.input}></textarea>
     </div>
 
     <!-- Output Pane -->
     <div class="field-group">
       <div class="field-header">
         <div class="header-left">
-          <span class="field-label">{t('common.output')}</span>
+          <span class="field-label">{t("common.output")}</span>
           <span class="badge badge-neutral">{formatLabel(safeTargetFormat)}</span>
           {#if computed.parsedData !== undefined && !computed.error}
             <div class="segmented mini-seg">
-              <button
-                type="button"
-                class:active={viewMode === 'code'}
-                onclick={() => (viewMode = 'code')}
-              >
-                {t('json.viewCode')}
+              <button type="button" class:active={viewMode === "code"} onclick={() => (viewMode = "code")}>
+                {t("json.viewCode")}
               </button>
-              <button
-                type="button"
-                class:active={viewMode === 'tree'}
-                onclick={() => (viewMode = 'tree')}
-              >
-                {t('json.viewTree')}
+              <button type="button" class:active={viewMode === "tree"} onclick={() => (viewMode = "tree")}>
+                {t("json.viewTree")}
               </button>
             </div>
           {/if}
@@ -393,28 +371,23 @@ author = "browser"`,
             class="btn btn-sm"
             disabled={!computed.output || !!computed.error}
             onclick={applyOutputToInput}
-            title={t('json.applyToInput')}
+            title={t("json.applyToInput")}
           >
-            ← {t('json.applyToInput')}
+            ← {t("json.applyToInput")}
           </button>
           <CopyButton text={computed.output} />
           <button type="button" class="btn btn-sm" disabled={!computed.output} onclick={downloadOutput}>
-            {t('common.download')}
+            {t("common.download")}
           </button>
         </div>
       </div>
 
-      {#if viewMode === 'tree' && computed.parsedData !== undefined && !computed.error}
+      {#if viewMode === "tree" && computed.parsedData !== undefined && !computed.error}
         <div class="tree-panel">
           <TreeView value={computed.parsedData} />
         </div>
       {:else}
-        <textarea
-          class="textarea mono editor-area"
-          rows="16"
-          readonly
-          spellcheck="false"
-          value={computed.output}
+        <textarea class="textarea mono editor-area" rows="16" readonly spellcheck="false" value={computed.output}
         ></textarea>
       {/if}
     </div>
@@ -426,7 +399,7 @@ author = "browser"`,
       <div class="error-row">
         {#if computed.errorLine}
           <span class="badge badge-danger">
-            {t('json.errorAt', { line: computed.errorLine, col: computed.errorColumn ?? 1 })}
+            {t("json.errorAt", { line: computed.errorLine, col: computed.errorColumn ?? 1 })}
           </span>
         {/if}
         <span>{computed.error}</span>
@@ -435,7 +408,7 @@ author = "browser"`,
   {:else}
     {#if computed.warnings.length > 0}
       <div class="alert alert-warning">
-        <strong>{t('json.bestEffortTitle')}:</strong>
+        <strong>{t("json.bestEffortTitle")}:</strong>
         <ul class="warning-list">
           {#each computed.warnings as w}
             <li>{w}</li>
@@ -447,14 +420,14 @@ author = "browser"`,
     {#if computed.stats}
       <div class="alert alert-success stats-bar">
         <span>
-          {t('json.stats', {
+          {t("json.stats", {
             keys: computed.stats.keys,
             depth: computed.stats.maxDepth,
             size: computed.size,
           })}
         </span>
         {#if computed.stats.rows !== undefined}
-          <span>· {t('json.rows', { rows: computed.stats.rows })}</span>
+          <span>· {t("json.rows", { rows: computed.stats.rows })}</span>
         {/if}
       </div>
     {/if}

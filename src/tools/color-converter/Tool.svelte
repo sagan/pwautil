@@ -1,38 +1,34 @@
 <script lang="ts">
-  import CopyButton from '../../lib/components/CopyButton.svelte';
-  import { createToolParams } from '../../lib/router/router.svelte';
-  import { historyStore } from '../../lib/storage/history.svelte';
-  import { t } from '../../lib/i18n/i18n.svelte';
+  import CopyButton from "../../lib/components/CopyButton.svelte";
+  import { createToolParams } from "../../lib/router/router.svelte";
+  import { historyStore } from "../../lib/storage/history.svelte";
+  import { t } from "../../lib/i18n/i18n.svelte";
 
   const params = createToolParams({
-    hex: '#2563eb',
+    hex: "#2563eb",
   });
 
   function parseHex(raw: string): [number, number, number] | null {
-    const clean = raw.trim().replace(/^#/, '');
+    const clean = raw.trim().replace(/^#/, "");
     if (/^[0-9a-fA-F]{3}$/.test(clean)) {
-      return [
-        parseInt(clean[0] + clean[0], 16),
-        parseInt(clean[1] + clean[1], 16),
-        parseInt(clean[2] + clean[2], 16),
-      ];
+      return [parseInt(clean[0] + clean[0], 16), parseInt(clean[1] + clean[1], 16), parseInt(clean[2] + clean[2], 16)];
     }
     if (/^[0-9a-fA-F]{6}$/.test(clean)) {
-      return [
-        parseInt(clean.slice(0, 2), 16),
-        parseInt(clean.slice(2, 4), 16),
-        parseInt(clean.slice(4, 6), 16),
-      ];
+      return [parseInt(clean.slice(0, 2), 16), parseInt(clean.slice(2, 4), 16), parseInt(clean.slice(4, 6), 16)];
     }
     return null;
   }
 
   function rgbToHex(r: number, g: number, b: number): string {
     return (
-      '#' +
+      "#" +
       [r, g, b]
-        .map((x) => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, '0'))
-        .join('')
+        .map((x) =>
+          Math.max(0, Math.min(255, Math.round(x)))
+            .toString(16)
+            .padStart(2, "0"),
+        )
+        .join("")
     );
   }
 
@@ -80,11 +76,7 @@
 
     const shades = [0.85, 0.65, 0.4, 0.2, 0, -0.2, -0.4, -0.6].map((factor) => {
       if (factor >= 0) {
-        return rgbToHex(
-          r + (255 - r) * factor,
-          g + (255 - g) * factor,
-          b + (255 - b) * factor
-        );
+        return rgbToHex(r + (255 - r) * factor, g + (255 - g) * factor, b + (255 - b) * factor);
       }
       const f = 1 + factor;
       return rgbToHex(r * f, g * f, b * f);
@@ -105,7 +97,7 @@
   $effect(() => {
     params.syncToUrl();
     if (parseHex(params.state.hex)) {
-      historyStore.recordDebounced('color-converter', {
+      historyStore.recordDebounced("color-converter", {
         summary: `Color ${color.hex}`,
         inputPreview: color.hex,
         outputPreview: `${color.rgbStr} / ${color.hslStr}`,
@@ -124,7 +116,7 @@
 
     <div class="color-controls">
       <div class="field-group">
-        <span class="field-label">{t('color.pick')}</span>
+        <span class="field-label">{t("color.pick")}</span>
         <div class="picker-row">
           <input
             type="color"
@@ -156,23 +148,23 @@
   </div>
 
   <div class="contrast-section">
-    <h3>{t('color.contrast')}</h3>
+    <h3>{t("color.contrast")}</h3>
     <div class="contrast-grid">
       <div class="contrast-card" style="background:{color.hex}; color:#ffffff">
-        <div>{t('color.onWhite')}</div>
+        <div>{t("color.onWhite")}</div>
         <strong class="mono">{color.onWhite}:1</strong>
-        <span class="badge">{color.passWhiteAA ? 'WCAG AA ✓' : 'WCAG AA ✗'}</span>
+        <span class="badge">{color.passWhiteAA ? "WCAG AA ✓" : "WCAG AA ✗"}</span>
       </div>
       <div class="contrast-card" style="background:{color.hex}; color:#000000">
-        <div>{t('color.onBlack')}</div>
+        <div>{t("color.onBlack")}</div>
         <strong class="mono">{color.onBlack}:1</strong>
-        <span class="badge">{color.passBlackAA ? 'WCAG AA ✓' : 'WCAG AA ✗'}</span>
+        <span class="badge">{color.passBlackAA ? "WCAG AA ✓" : "WCAG AA ✗"}</span>
       </div>
     </div>
   </div>
 
   <div class="shades-section">
-    <h3>{t('color.shades')}</h3>
+    <h3>{t("color.shades")}</h3>
     <div class="shades-grid">
       {#each color.shades as shade}
         <button

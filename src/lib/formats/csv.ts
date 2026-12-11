@@ -1,13 +1,16 @@
-import type { ParseResult, StringifyOptions, StringifyResult } from './types';
+import type { ParseResult, StringifyOptions, StringifyResult } from "./types";
 
-type CsvDelimiter = ',' | ';' | '\t';
+type CsvDelimiter = "," | ";" | "\t";
 
 export function detectCsvDelimiter(input: string): CsvDelimiter {
-  const lines = input.split(/\r?\n/).filter((l) => l.trim().length > 0).slice(0, 5);
-  if (lines.length === 0) return ',';
+  const lines = input
+    .split(/\r?\n/)
+    .filter((l) => l.trim().length > 0)
+    .slice(0, 5);
+  if (lines.length === 0) return ",";
 
-  const candidates: CsvDelimiter[] = [',', ';', '\t'];
-  let best: CsvDelimiter = ',';
+  const candidates: CsvDelimiter[] = [",", ";", "\t"];
+  let best: CsvDelimiter = ",";
   let bestScore = -1;
 
   for (const delim of candidates) {
@@ -45,10 +48,10 @@ function countDelimiterOutsideQuotes(line: string, delim: string): number {
 function inferCsvScalar(raw: string, wasQuoted: boolean): unknown {
   if (wasQuoted) return raw;
   const trimmed = raw.trim();
-  if (trimmed === '') return '';
-  if (trimmed === 'true') return true;
-  if (trimmed === 'false') return false;
-  if (trimmed === 'null') return null;
+  if (trimmed === "") return "";
+  if (trimmed === "true") return true;
+  if (trimmed === "false") return false;
+  if (trimmed === "null") return null;
   if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(trimmed)) {
     const num = Number(trimmed);
     if (Number.isFinite(num)) return num;
@@ -62,15 +65,15 @@ interface RawCell {
 }
 
 export function parseCsv(input: string, explicitDelimiter?: CsvDelimiter): ParseResult {
-  const clean = input.replace(/^\uFEFF/, '');
+  const clean = input.replace(/^\uFEFF/, "");
   if (!clean.trim()) {
-    return { ok: false, error: 'Empty CSV input' };
+    return { ok: false, error: "Empty CSV input" };
   }
 
   const delimiter = explicitDelimiter ?? detectCsvDelimiter(clean);
   const rows: RawCell[][] = [];
   let currentRow: RawCell[] = [];
-  let field = '';
+  let field = "";
   let inQuotes = false;
   let wasQuoted = false;
   let fieldStarted = false;
@@ -81,7 +84,7 @@ export function parseCsv(input: string, explicitDelimiter?: CsvDelimiter): Parse
 
   const pushField = () => {
     currentRow.push({ value: field, quoted: wasQuoted });
-    field = '';
+    field = "";
     wasQuoted = false;
     fieldStarted = false;
   };
@@ -107,15 +110,10 @@ export function parseCsv(input: string, explicitDelimiter?: CsvDelimiter): Parse
           col++;
           // Check that only delimiter, CR, LF, or EOF follows closing quote
           let j = i + 1;
-          while (j < clean.length && (clean[j] === ' ' || clean[j] === '\t') && delimiter !== '\t') {
+          while (j < clean.length && (clean[j] === " " || clean[j] === "\t") && delimiter !== "\t") {
             j++;
           }
-          if (
-            j < clean.length &&
-            clean[j] !== delimiter &&
-            clean[j] !== '\n' &&
-            clean[j] !== '\r'
-          ) {
+          if (j < clean.length && clean[j] !== delimiter && clean[j] !== "\n" && clean[j] !== "\r") {
             return {
               ok: false,
               error: `Unexpected character '${clean[j]}' after closing quote`,
@@ -126,7 +124,7 @@ export function parseCsv(input: string, explicitDelimiter?: CsvDelimiter): Parse
         }
       } else {
         field += ch;
-        if (ch === '\n') {
+        if (ch === "\n") {
           line++;
           col = 1;
         } else {
@@ -138,15 +136,15 @@ export function parseCsv(input: string, explicitDelimiter?: CsvDelimiter): Parse
 
     // Not inside quotes
     if (ch === '"') {
-      if (fieldStarted && field.trim() !== '') {
+      if (fieldStarted && field.trim() !== "") {
         return {
           ok: false,
-          error: 'Unexpected quote inside unquoted field',
+          error: "Unexpected quote inside unquoted field",
           line,
           column: col,
         };
       }
-      field = '';
+      field = "";
       inQuotes = true;
       wasQuoted = true;
       fieldStarted = true;
@@ -156,14 +154,14 @@ export function parseCsv(input: string, explicitDelimiter?: CsvDelimiter): Parse
     } else if (ch === delimiter) {
       pushField();
       col++;
-    } else if (ch === '\r') {
-      if (next === '\n') {
+    } else if (ch === "\r") {
+      if (next === "\n") {
         i++;
       }
       pushRow();
       line++;
       col = 1;
-    } else if (ch === '\n') {
+    } else if (ch === "\n") {
       pushRow();
       line++;
       col = 1;
@@ -177,7 +175,7 @@ export function parseCsv(input: string, explicitDelimiter?: CsvDelimiter): Parse
   if (inQuotes) {
     return {
       ok: false,
-      error: 'Unclosed quoted field',
+      error: "Unclosed quoted field",
       line: quoteStartLine,
       column: quoteStartCol,
     };
@@ -192,13 +190,13 @@ export function parseCsv(input: string, explicitDelimiter?: CsvDelimiter): Parse
     rows.length > 0 &&
     rows[rows.length - 1].length === 1 &&
     !rows[rows.length - 1][0].quoted &&
-    rows[rows.length - 1][0].value.trim() === ''
+    rows[rows.length - 1][0].value.trim() === ""
   ) {
     rows.pop();
   }
 
   if (rows.length === 0) {
-    return { ok: false, error: 'Empty CSV input' };
+    return { ok: false, error: "Empty CSV input" };
   }
 
   const warnings: string[] = [];
@@ -221,7 +219,7 @@ export function parseCsv(input: string, explicitDelimiter?: CsvDelimiter): Parse
   });
 
   if (rows.length === 1) {
-    warnings.push('CSV contains only a header row and no data rows');
+    warnings.push("CSV contains only a header row and no data rows");
     return { ok: true, data: [], warnings };
   }
 
@@ -231,9 +229,7 @@ export function parseCsv(input: string, explicitDelimiter?: CsvDelimiter): Parse
   for (let r = 1; r < rows.length; r++) {
     const row = rows[r];
     if (row.length !== headers.length && !mismatchWarned) {
-      warnings.push(
-        `Row ${r + 1} has ${row.length} columns (expected ${headers.length}); padded/extended best-effort`
-      );
+      warnings.push(`Row ${r + 1} has ${row.length} columns (expected ${headers.length}); padded/extended best-effort`);
       mismatchWarned = true;
     }
     const obj: Record<string, unknown> = {};
@@ -252,13 +248,13 @@ export function parseCsv(input: string, explicitDelimiter?: CsvDelimiter): Parse
 
 function flattenObject(
   obj: Record<string, unknown>,
-  prefix = '',
+  prefix = "",
   out: Record<string, unknown> = {},
-  stats = { flattened: false }
+  stats = { flattened: false },
 ): { flat: Record<string, unknown>; flattened: boolean } {
   for (const [k, v] of Object.entries(obj)) {
     const key = prefix ? `${prefix}.${k}` : k;
-    if (v !== null && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date)) {
+    if (v !== null && typeof v === "object" && !Array.isArray(v) && !(v instanceof Date)) {
       stats.flattened = true;
       flattenObject(v as Record<string, unknown>, key, out, stats);
     } else if (Array.isArray(v)) {
@@ -277,14 +273,14 @@ function findBestArrayForCsv(data: unknown): { rows: unknown[]; unwrappedKey?: s
   if (Array.isArray(data)) {
     return { rows: data };
   }
-  if (data !== null && typeof data === 'object') {
+  if (data !== null && typeof data === "object") {
     const entries = Object.entries(data as Record<string, unknown>);
     if (entries.length === 1) {
       const [key, val] = entries[0];
       if (Array.isArray(val)) {
         return { rows: val, unwrappedKey: key };
       }
-      if (val !== null && typeof val === 'object') {
+      if (val !== null && typeof val === "object") {
         const inner = findBestArrayForCsv(val);
         if (inner) {
           return {
@@ -299,21 +295,16 @@ function findBestArrayForCsv(data: unknown): { rows: unknown[]; unwrappedKey?: s
 }
 
 function escapeCsvCell(value: unknown, delimiter: string): string {
-  if (value === null || value === undefined) return '';
-  const str = typeof value === 'object' ? JSON.stringify(value) : String(value);
-  if (
-    str.includes(delimiter) ||
-    str.includes('"') ||
-    str.includes('\n') ||
-    str.includes('\r')
-  ) {
+  if (value === null || value === undefined) return "";
+  const str = typeof value === "object" ? JSON.stringify(value) : String(value);
+  if (str.includes(delimiter) || str.includes('"') || str.includes("\n") || str.includes("\r")) {
     return `"${str.replace(/"/g, '""')}"`;
   }
   return str;
 }
 
 export function stringifyCsv(data: unknown, options: StringifyOptions): StringifyResult {
-  const delimiter = options.csvDelimiter ?? ',';
+  const delimiter = options.csvDelimiter ?? ",";
   const warnings: string[] = [];
 
   let rows: Record<string, unknown>[] = [];
@@ -324,11 +315,11 @@ export function stringifyCsv(data: unknown, options: StringifyOptions): Stringif
       warnings.push(`Unwrapped "${extracted.unwrappedKey}" array for CSV table`);
     }
     if (extracted.rows.length === 0) {
-      return { output: '', warnings: [...warnings, 'Empty array produced empty CSV'] };
+      return { output: "", warnings: [...warnings, "Empty array produced empty CSV"] };
     }
     let anyFlattened = false;
     for (const item of extracted.rows) {
-      if (item !== null && typeof item === 'object' && !Array.isArray(item)) {
+      if (item !== null && typeof item === "object" && !Array.isArray(item)) {
         const { flat, flattened } = flattenObject(item as Record<string, unknown>);
         if (flattened) anyFlattened = true;
         rows.push(flat);
@@ -337,14 +328,14 @@ export function stringifyCsv(data: unknown, options: StringifyOptions): Stringif
       }
     }
     if (anyFlattened) {
-      warnings.push('Nested objects/arrays were flattened or JSON-encoded for CSV');
+      warnings.push("Nested objects/arrays were flattened or JSON-encoded for CSV");
     }
-  } else if (data !== null && typeof data === 'object') {
+  } else if (data !== null && typeof data === "object") {
     const { flat, flattened } = flattenObject(data as Record<string, unknown>);
     if (flattened) {
-      warnings.push('Nested objects/arrays were flattened or JSON-encoded for CSV');
+      warnings.push("Nested objects/arrays were flattened or JSON-encoded for CSV");
     }
-    warnings.push('Single object converted to a 1-row CSV table');
+    warnings.push("Single object converted to a 1-row CSV table");
     rows = [flat];
   } else {
     rows = [{ value: data }];
@@ -368,7 +359,7 @@ export function stringifyCsv(data: unknown, options: StringifyOptions): Stringif
   }
 
   return {
-    output: lines.join('\n'),
+    output: lines.join("\n"),
     warnings,
   };
 }

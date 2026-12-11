@@ -1,9 +1,9 @@
 <script lang="ts">
-  import Icon from './Icon.svelte';
-  import { CATEGORIES, getToolsByCategory } from '../tools/registry';
-  import { router } from '../router/router.svelte';
-  import { historyStore } from '../storage/history.svelte';
-  import { t } from '../i18n/i18n.svelte';
+  import Icon from "./Icon.svelte";
+  import { CATEGORIES, getToolsByCategory } from "../tools/registry";
+  import { router } from "../router/router.svelte";
+  import { historyStore } from "../storage/history.svelte";
+  import { t } from "../i18n/i18n.svelte";
 
   interface Props {
     mobileOpen: boolean;
@@ -27,43 +27,38 @@
 
 <aside class="sidebar" class:open={mobileOpen}>
   <div class="sidebar-brand">
-    <a href="/" class="brand-link" onclick={(e) => nav(e, '/')}>
+    <a href="/" class="brand-link" onclick={(e) => nav(e, "/")}>
       <img src="/favicon.svg" alt="PWAUtil" class="brand-logo" width="28" height="28" />
       <div class="brand-text">
-        <span class="brand-name">{t('app.name')}</span>
+        <span class="brand-name">{t("app.name")}</span>
         <span class="brand-sub">PWA · Offline</span>
       </div>
     </a>
-    <button type="button" class="close-mobile btn btn-ghost btn-sm" onclick={onclose} aria-label={t('nav.close')}>
+    <button type="button" class="close-mobile btn btn-ghost btn-sm" onclick={onclose} aria-label={t("nav.close")}>
       <Icon name="x" size={18} />
     </button>
   </div>
 
   <nav class="sidebar-nav">
-    <a
-      href="/"
-      class="nav-item"
-      class:active={router.route.view === 'home'}
-      onclick={(e) => nav(e, '/')}
-    >
+    <a href="/" class="nav-item" class:active={router.route.view === "home"} onclick={(e) => nav(e, "/")}>
       <Icon name="home" size={16} />
-      <span>{t('nav.home')}</span>
+      <span>{t("nav.home")}</span>
     </a>
 
     <a
       href="/history"
       class="nav-item"
-      class:active={router.route.view === 'history'}
-      onclick={(e) => nav(e, '/history')}
+      class:active={router.route.view === "history"}
+      onclick={(e) => nav(e, "/history")}
     >
       <Icon name="history" size={16} />
-      <span>{t('nav.history')}</span>
+      <span>{t("nav.history")}</span>
       {#if historyStore.entries.length > 0}
         <span class="nav-count">{historyStore.entries.length}</span>
       {/if}
     </a>
 
-    <div class="nav-section-title">{t('nav.categories')}</div>
+    <div class="nav-section-title">{t("nav.categories")}</div>
 
     {#each CATEGORIES as cat}
       {@const tools = getToolsByCategory(cat.id)}
@@ -71,7 +66,7 @@
         <a
           href="/category/{cat.id}"
           class="nav-item cat-item"
-          class:active={router.route.view === 'category' && router.route.categoryId === cat.id}
+          class:active={router.route.view === "category" && router.route.categoryId === cat.id}
           onclick={(e) => nav(e, `/category/${cat.id}`)}
         >
           <Icon name={cat.icon} size={15} />
@@ -83,7 +78,7 @@
             <a
               href="/tool/{tool.id}"
               class="nav-subitem"
-              class:active={router.route.view === 'tool' && router.route.toolId === tool.id}
+              class:active={router.route.view === "tool" && router.route.toolId === tool.id}
               onclick={(e) => nav(e, `/tool/${tool.id}`)}
             >
               <span class="sub-dot"></span>
@@ -96,7 +91,7 @@
   </nav>
 
   <div class="sidebar-footer">
-    <p>{t('common.privacyNote')}</p>
+    <p><a href="https://github.com/sagan/pwautil" target="_blank" rel="noopener noreferrer">GitHub</a></p>
   </div>
 </aside>
 
@@ -176,7 +171,9 @@
     font-size: 13px;
     font-weight: 500;
     color: var(--text-secondary);
-    transition: background 0.12s, color 0.12s;
+    transition:
+      background 0.12s,
+      color 0.12s;
   }
 
   .nav-item:hover {
@@ -224,7 +221,9 @@
     border-radius: var(--radius-sm);
     font-size: 12.5px;
     color: var(--text-muted);
-    transition: background 0.12s, color 0.12s;
+    transition:
+      background 0.12s,
+      color 0.12s;
   }
 
   .nav-subitem:hover {

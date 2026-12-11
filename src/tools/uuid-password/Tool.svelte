@@ -1,11 +1,11 @@
 <script lang="ts">
-  import CopyButton from '../../lib/components/CopyButton.svelte';
-  import { createToolParams } from '../../lib/router/router.svelte';
-  import { historyStore } from '../../lib/storage/history.svelte';
-  import { t } from '../../lib/i18n/i18n.svelte';
+  import CopyButton from "../../lib/components/CopyButton.svelte";
+  import { createToolParams } from "../../lib/router/router.svelte";
+  import { historyStore } from "../../lib/storage/history.svelte";
+  import { t } from "../../lib/i18n/i18n.svelte";
 
   const params = createToolParams({
-    tab: 'password',
+    tab: "password",
     count: 1,
     upper: false,
     noHyphens: false,
@@ -16,10 +16,10 @@
     pwSymbols: false,
     pwNoAmbiguous: false,
     keyLength: 32,
-    keyFormat: 'base64',
+    keyFormat: "base64",
   });
 
-  let output = $state('');
+  let output = $state("");
   let entropyBits = $state(0);
 
   function randomInt(max: number): number {
@@ -35,19 +35,19 @@
 
   function makeUuid(): string {
     let id =
-      typeof crypto.randomUUID === 'function'
+      typeof crypto.randomUUID === "function"
         ? crypto.randomUUID()
-        : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+        : "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
             const r = randomInt(16);
-            return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+            return (c === "x" ? r : (r & 0x3) | 0x8).toString(16);
           });
-    if (params.state.noHyphens) id = id.replace(/-/g, '');
+    if (params.state.noHyphens) id = id.replace(/-/g, "");
     if (params.state.upper) id = id.toUpperCase();
     return id;
   }
 
   function bytesToBase64(bytes: Uint8Array): string {
-    let bin = '';
+    let bin = "";
     for (let i = 0; i < bytes.length; i++) {
       bin += String.fromCharCode(bytes[i]);
     }
@@ -55,69 +55,69 @@
   }
 
   function bytesToHex(bytes: Uint8Array): string {
-    let hex = '';
+    let hex = "";
     for (let i = 0; i < bytes.length; i++) {
-      hex += bytes[i].toString(16).padStart(2, '0');
+      hex += bytes[i].toString(16).padStart(2, "0");
     }
     return hex;
   }
 
   function generate() {
     const count = Math.max(1, Math.min(100, Number(params.state.count) || 1));
-    if (params.state.tab === 'uuid') {
+    if (params.state.tab === "uuid") {
       const list = Array.from({ length: count }, makeUuid);
-      output = list.join('\n');
+      output = list.join("\n");
       entropyBits = 122;
-      historyStore.recordDebounced('uuid-password', {
+      historyStore.recordDebounced("uuid-password", {
         summary: `UUID v4 × ${count}`,
         inputPreview: `count=${count}`,
         outputPreview: list[0],
         params: { ...params.state },
       });
-    } else if (params.state.tab === 'key') {
+    } else if (params.state.tab === "key") {
       const byteLen = Math.max(1, Math.min(1024, Math.floor(Number(params.state.keyLength) || 32)));
-      const fmt = params.state.keyFormat === 'hex' ? 'hex' : 'base64';
+      const fmt = params.state.keyFormat === "hex" ? "hex" : "base64";
       const list: string[] = [];
       for (let i = 0; i < count; i++) {
         const bytes = new Uint8Array(byteLen);
         crypto.getRandomValues(bytes);
-        list.push(fmt === 'hex' ? bytesToHex(bytes) : bytesToBase64(bytes));
+        list.push(fmt === "hex" ? bytesToHex(bytes) : bytesToBase64(bytes));
       }
-      output = list.join('\n');
+      output = list.join("\n");
       entropyBits = byteLen * 8;
-      historyStore.recordDebounced('uuid-password', {
+      historyStore.recordDebounced("uuid-password", {
         summary: `Key (${byteLen}B ${fmt} × ${count})`,
         inputPreview: `bytes=${byteLen}, format=${fmt}, count=${count}`,
-        outputPreview: `${'•'.repeat(Math.min(byteLen, 12))} (${entropyBits} bits)`,
+        outputPreview: `${"•".repeat(Math.min(byteLen, 12))} (${entropyBits} bits)`,
         params: { ...params.state },
       });
     } else {
-      let charset = '';
-      if (params.state.pwLower) charset += 'abcdefghijklmnopqrstuvwxyz';
-      if (params.state.pwUpper) charset += 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-      if (params.state.pwDigits) charset += '0123456789';
-      if (params.state.pwSymbols) charset += '!@#$%^&*()-_=+[]{};:,.<>?';
-      if (params.state.pwNoAmbiguous) charset = charset.replace(/[0O1lI]/g, '');
+      let charset = "";
+      if (params.state.pwLower) charset += "abcdefghijklmnopqrstuvwxyz";
+      if (params.state.pwUpper) charset += "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+      if (params.state.pwDigits) charset += "0123456789";
+      if (params.state.pwSymbols) charset += "!@#$%^&*()-_=+[]{};:,.<>?";
+      if (params.state.pwNoAmbiguous) charset = charset.replace(/[0O1lI]/g, "");
       if (!charset) {
-        output = '';
+        output = "";
         entropyBits = 0;
         return;
       }
       const len = Math.max(4, Math.min(128, Number(params.state.pwLength) || 32));
       const list: string[] = [];
       for (let i = 0; i < count; i++) {
-        let pw = '';
+        let pw = "";
         for (let j = 0; j < len; j++) {
           pw += charset[randomInt(charset.length)];
         }
         list.push(pw);
       }
-      output = list.join('\n');
+      output = list.join("\n");
       entropyBits = Math.round(len * Math.log2(charset.length));
-      historyStore.recordDebounced('uuid-password', {
+      historyStore.recordDebounced("uuid-password", {
         summary: `Password (${len} chars × ${count})`,
         inputPreview: `len=${len}, count=${count}`,
-        outputPreview: `${'•'.repeat(Math.min(len, 12))} (~${entropyBits} bits)`,
+        outputPreview: `${"•".repeat(Math.min(len, 12))} (~${entropyBits} bits)`,
         params: { ...params.state },
       });
     }
@@ -146,55 +146,47 @@
     <div class="segmented">
       <button
         type="button"
-        class:active={params.state.tab === 'password'}
-        onclick={() => (params.state.tab = 'password')}
+        class:active={params.state.tab === "password"}
+        onclick={() => (params.state.tab = "password")}
       >
-        {t('gen.tabPassword')}
+        {t("gen.tabPassword")}
       </button>
-      <button
-        type="button"
-        class:active={params.state.tab === 'key'}
-        onclick={() => (params.state.tab = 'key')}
-      >
-        {t('gen.tabKey')}
+      <button type="button" class:active={params.state.tab === "key"} onclick={() => (params.state.tab = "key")}>
+        {t("gen.tabKey")}
       </button>
-      <button
-        type="button"
-        class:active={params.state.tab === 'uuid'}
-        onclick={() => (params.state.tab = 'uuid')}
-      >
-        {t('gen.tabUuid')}
+      <button type="button" class:active={params.state.tab === "uuid"} onclick={() => (params.state.tab = "uuid")}>
+        {t("gen.tabUuid")}
       </button>
     </div>
 
     <label class="inline-num">
-      <span>{t('gen.count')}</span>
+      <span>{t("gen.count")}</span>
       <input type="number" class="input" style="width:72px" min="1" max="100" bind:value={params.state.count} />
     </label>
 
     <div class="toolbar-spacer"></div>
 
     <button type="button" class="btn btn-primary btn-sm" onclick={generate}>
-      {t('gen.generate')}
+      {t("gen.generate")}
     </button>
     <CopyButton text={output} />
   </div>
 
-  {#if params.state.tab === 'uuid'}
+  {#if params.state.tab === "uuid"}
     <div class="options-row">
       <label class="checkbox-label">
         <input type="checkbox" bind:checked={params.state.upper} />
-        <span>{t('gen.uppercase')}</span>
+        <span>{t("gen.uppercase")}</span>
       </label>
       <label class="checkbox-label">
         <input type="checkbox" bind:checked={params.state.noHyphens} />
-        <span>{t('gen.noHyphens')}</span>
+        <span>{t("gen.noHyphens")}</span>
       </label>
     </div>
-  {:else if params.state.tab === 'key'}
+  {:else if params.state.tab === "key"}
     <div class="options-row">
       <div class="inline-num">
-        <span>{t('gen.keyLength')}</span>
+        <span>{t("gen.keyLength")}</span>
         <div class="segmented">
           <button
             type="button"
@@ -219,74 +211,77 @@
               }
             }}
           >
-            {t('gen.custom')}
+            {t("gen.custom")}
           </button>
         </div>
-        <input
-          type="number"
-          class="input"
-          style="width:76px"
-          min="1"
-          max="1024"
-          bind:value={params.state.keyLength}
-        />
-        <span>{t('gen.bytes')}</span>
+        <input type="number" class="input" style="width:76px" min="1" max="1024" bind:value={params.state.keyLength} />
+        <span>{t("gen.bytes")}</span>
       </div>
 
       <div class="inline-num">
-        <span>{t('gen.keyFormat')}</span>
+        <span>{t("gen.keyFormat")}</span>
         <div class="segmented">
           <button
             type="button"
-            class:active={params.state.keyFormat === 'base64'}
-            onclick={() => (params.state.keyFormat = 'base64')}
+            class:active={params.state.keyFormat === "base64"}
+            onclick={() => (params.state.keyFormat = "base64")}
           >
             Base64
           </button>
           <button
             type="button"
-            class:active={params.state.keyFormat === 'hex'}
-            onclick={() => (params.state.keyFormat = 'hex')}
+            class:active={params.state.keyFormat === "hex"}
+            onclick={() => (params.state.keyFormat = "hex")}
           >
             Hex
           </button>
         </div>
       </div>
 
-      <span class="badge" class:badge-success={entropyBits >= 128} class:badge-warning={entropyBits < 128 && entropyBits >= 64} class:badge-danger={entropyBits < 64}>
-        {t('gen.entropy', { bits: entropyBits })}
+      <span
+        class="badge"
+        class:badge-success={entropyBits >= 128}
+        class:badge-warning={entropyBits < 128 && entropyBits >= 64}
+        class:badge-danger={entropyBits < 64}
+      >
+        {t("gen.entropy", { bits: entropyBits })}
       </span>
     </div>
   {:else}
     <div class="options-row">
       <label class="inline-num">
-        <span>{t('gen.length')}: <strong>{params.state.pwLength}</strong></span>
+        <span>{t("gen.length")}: <strong>{params.state.pwLength}</strong></span>
         <input type="range" min="6" max="64" bind:value={params.state.pwLength} />
       </label>
-      <span class="badge" class:badge-success={entropyBits >= 80} class:badge-warning={entropyBits < 80 && entropyBits >= 50} class:badge-danger={entropyBits < 50}>
-        {t('gen.entropy', { bits: entropyBits })}
+      <span
+        class="badge"
+        class:badge-success={entropyBits >= 80}
+        class:badge-warning={entropyBits < 80 && entropyBits >= 50}
+        class:badge-danger={entropyBits < 50}
+      >
+        {t("gen.entropy", { bits: entropyBits })}
       </span>
     </div>
     <div class="options-row">
       <label class="checkbox-label">
         <input type="checkbox" bind:checked={params.state.pwLower} />
-        <span>{t('gen.lower')}</span>
+        <span>{t("gen.lower")}</span>
       </label>
       <label class="checkbox-label">
         <input type="checkbox" bind:checked={params.state.pwUpper} />
-        <span>{t('gen.upper')}</span>
+        <span>{t("gen.upper")}</span>
       </label>
       <label class="checkbox-label">
         <input type="checkbox" bind:checked={params.state.pwDigits} />
-        <span>{t('gen.digits')}</span>
+        <span>{t("gen.digits")}</span>
       </label>
       <label class="checkbox-label">
         <input type="checkbox" bind:checked={params.state.pwSymbols} />
-        <span>{t('gen.symbols')}</span>
+        <span>{t("gen.symbols")}</span>
       </label>
       <label class="checkbox-label">
         <input type="checkbox" bind:checked={params.state.pwNoAmbiguous} />
-        <span>{t('gen.excludeAmbiguous')}</span>
+        <span>{t("gen.excludeAmbiguous")}</span>
       </label>
     </div>
   {/if}

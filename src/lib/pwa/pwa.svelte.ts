@@ -1,36 +1,36 @@
-import { registerSW } from 'virtual:pwa-register';
+import { registerSW } from "virtual:pwa-register";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
 class PwaStore {
   offlineReady = $state(false);
   needRefresh = $state(false);
-  isOnline = $state(typeof navigator !== 'undefined' ? navigator.onLine : true);
+  isOnline = $state(typeof navigator !== "undefined" ? navigator.onLine : true);
   canInstall = $state(false);
 
   private updateSW: ((reloadPage?: boolean) => Promise<void>) | null = null;
   private deferredPrompt: BeforeInstallPromptEvent | null = null;
 
   constructor() {
-    if (typeof window === 'undefined') return;
+    if (typeof window === "undefined") return;
 
-    window.addEventListener('online', () => {
+    window.addEventListener("online", () => {
       this.isOnline = true;
     });
-    window.addEventListener('offline', () => {
+    window.addEventListener("offline", () => {
       this.isOnline = false;
     });
 
-    window.addEventListener('beforeinstallprompt', (e) => {
+    window.addEventListener("beforeinstallprompt", (e) => {
       e.preventDefault();
       this.deferredPrompt = e as BeforeInstallPromptEvent;
       this.canInstall = true;
     });
 
-    window.addEventListener('appinstalled', () => {
+    window.addEventListener("appinstalled", () => {
       this.deferredPrompt = null;
       this.canInstall = false;
     });
@@ -58,7 +58,7 @@ class PwaStore {
     if (!this.deferredPrompt) return;
     await this.deferredPrompt.prompt();
     const { outcome } = await this.deferredPrompt.userChoice;
-    if (outcome === 'accepted') {
+    if (outcome === "accepted") {
       this.deferredPrompt = null;
       this.canInstall = false;
     }

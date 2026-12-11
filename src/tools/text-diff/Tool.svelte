@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { createToolParams } from '../../lib/router/router.svelte';
-  import { historyStore } from '../../lib/storage/history.svelte';
-  import { t } from '../../lib/i18n/i18n.svelte';
+  import { createToolParams } from "../../lib/router/router.svelte";
+  import { historyStore } from "../../lib/storage/history.svelte";
+  import { t } from "../../lib/i18n/i18n.svelte";
 
   const SAMPLE_A = `name: pwautil
 version: 0.1.0
@@ -17,16 +17,16 @@ pwa: enabled
 theme: system`;
 
   const params = createToolParams({
-    left: '',
-    right: '',
+    left: "",
+    right: "",
     ignoreWhitespace: false,
   });
 
-  type DiffLine = { type: 'same' | 'add' | 'del'; text: string; oldLine?: number; newLine?: number };
+  type DiffLine = { type: "same" | "add" | "del"; text: string; oldLine?: number; newLine?: number };
 
   function computeLineDiff(aText: string, bText: string, ignoreWs: boolean): DiffLine[] {
-    const a = aText.split('\n');
-    const b = bText.split('\n');
+    const a = aText.split("\n");
+    const b = bText.split("\n");
     const norm = (s: string) => (ignoreWs ? s.trim() : s);
 
     const n = a.length;
@@ -48,23 +48,23 @@ theme: system`;
     let j = 0;
     while (i < n && j < m) {
       if (norm(a[i]) === norm(b[j])) {
-        result.push({ type: 'same', text: b[j], oldLine: i + 1, newLine: j + 1 });
+        result.push({ type: "same", text: b[j], oldLine: i + 1, newLine: j + 1 });
         i++;
         j++;
       } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-        result.push({ type: 'del', text: a[i], oldLine: i + 1 });
+        result.push({ type: "del", text: a[i], oldLine: i + 1 });
         i++;
       } else {
-        result.push({ type: 'add', text: b[j], newLine: j + 1 });
+        result.push({ type: "add", text: b[j], newLine: j + 1 });
         j++;
       }
     }
     while (i < n) {
-      result.push({ type: 'del', text: a[i], oldLine: i + 1 });
+      result.push({ type: "del", text: a[i], oldLine: i + 1 });
       i++;
     }
     while (j < m) {
-      result.push({ type: 'add', text: b[j], newLine: j + 1 });
+      result.push({ type: "add", text: b[j], newLine: j + 1 });
       j++;
     }
     return result;
@@ -79,8 +79,8 @@ theme: system`;
     let removed = 0;
     let unchanged = 0;
     for (const l of lines) {
-      if (l.type === 'add') added++;
-      else if (l.type === 'del') removed++;
+      if (l.type === "add") added++;
+      else if (l.type === "del") removed++;
       else unchanged++;
     }
     return { lines, added, removed, unchanged };
@@ -89,7 +89,7 @@ theme: system`;
   $effect(() => {
     params.syncToUrl();
     if (params.state.left || params.state.right) {
-      historyStore.recordDebounced('text-diff', {
+      historyStore.recordDebounced("text-diff", {
         summary: `Diff (+${diff.added} / -${diff.removed})`,
         inputPreview: params.state.left,
         outputPreview: params.state.right,
@@ -103,7 +103,7 @@ theme: system`;
   <div class="toolbar">
     <label class="checkbox-label">
       <input type="checkbox" bind:checked={params.state.ignoreWhitespace} />
-      <span>{t('diff.ignoreWhitespace')}</span>
+      <span>{t("diff.ignoreWhitespace")}</span>
     </label>
     <div class="toolbar-spacer"></div>
     <button
@@ -114,38 +114,38 @@ theme: system`;
         params.state.right = SAMPLE_B;
       }}
     >
-      {t('common.sample')}
+      {t("common.sample")}
     </button>
-    <button type="button" class="btn btn-sm" onclick={() => params.reset()}>{t('common.clear')}</button>
+    <button type="button" class="btn btn-sm" onclick={() => params.reset()}>{t("common.clear")}</button>
   </div>
 
   <div class="split-grid">
     <div class="field-group">
-      <span class="field-label">{t('diff.original')}</span>
+      <span class="field-label">{t("diff.original")}</span>
       <textarea class="textarea mono" rows="8" bind:value={params.state.left}></textarea>
     </div>
     <div class="field-group">
-      <span class="field-label">{t('diff.modified')}</span>
+      <span class="field-label">{t("diff.modified")}</span>
       <textarea class="textarea mono" rows="8" bind:value={params.state.right}></textarea>
     </div>
   </div>
 
   {#if diff.lines.length > 0}
     <div class="diff-stats">
-      <span class="badge badge-success">{t('diff.added', { count: diff.added })}</span>
-      <span class="badge badge-danger">{t('diff.removed', { count: diff.removed })}</span>
-      <span class="badge">{t('diff.unchanged', { count: diff.unchanged })}</span>
+      <span class="badge badge-success">{t("diff.added", { count: diff.added })}</span>
+      <span class="badge badge-danger">{t("diff.removed", { count: diff.removed })}</span>
+      <span class="badge">{t("diff.unchanged", { count: diff.unchanged })}</span>
       {#if diff.added === 0 && diff.removed === 0}
-        <span class="badge badge-primary">{t('diff.identical')}</span>
+        <span class="badge badge-primary">{t("diff.identical")}</span>
       {/if}
     </div>
 
     <div class="diff-view mono">
       {#each diff.lines as line}
-        <div class="diff-line" class:add={line.type === 'add'} class:del={line.type === 'del'}>
-          <span class="ln">{line.oldLine ?? ''}</span>
-          <span class="ln">{line.newLine ?? ''}</span>
-          <span class="sign">{line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' '}</span>
+        <div class="diff-line" class:add={line.type === "add"} class:del={line.type === "del"}>
+          <span class="ln">{line.oldLine ?? ""}</span>
+          <span class="ln">{line.newLine ?? ""}</span>
+          <span class="sign">{line.type === "add" ? "+" : line.type === "del" ? "-" : " "}</span>
           <span class="code">{line.text}</span>
         </div>
       {/each}

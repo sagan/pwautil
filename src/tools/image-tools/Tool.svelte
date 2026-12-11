@@ -1,16 +1,16 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
-  import Icon from '../../lib/components/Icon.svelte';
-  import { createToolParams } from '../../lib/router/router.svelte';
-  import { historyStore } from '../../lib/storage/history.svelte';
-  import { t } from '../../lib/i18n/i18n.svelte';
-  import { formatBytes } from '../../lib/utils/clipboard';
+  import { onDestroy } from "svelte";
+  import Icon from "../../lib/components/Icon.svelte";
+  import { createToolParams } from "../../lib/router/router.svelte";
+  import { historyStore } from "../../lib/storage/history.svelte";
+  import { t } from "../../lib/i18n/i18n.svelte";
+  import { formatBytes } from "../../lib/utils/clipboard";
 
-  type OutputFormat = 'image/webp' | 'image/jpeg' | 'image/png';
-  type ResizeMode = 'original' | 'pixels' | 'percent' | 'max';
-  type ViewMode = 'preview' | 'compare' | 'crop';
-  type CropRatioKey = 'free' | 'original' | '1:1' | '4:3' | '16:9' | '3:2' | '9:16';
-  type HandleDir = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'move';
+  type OutputFormat = "image/webp" | "image/jpeg" | "image/png";
+  type ResizeMode = "original" | "pixels" | "percent" | "max";
+  type ViewMode = "preview" | "compare" | "crop";
+  type CropRatioKey = "free" | "original" | "1:1" | "4:3" | "16:9" | "3:2" | "9:16";
+  type HandleDir = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w" | "move";
 
   interface Rect {
     x: number;
@@ -27,9 +27,9 @@
     maxHeight: number;
     scalePct: number;
   }>({
-    format: 'image/webp',
+    format: "image/webp",
     quality: 82,
-    resizeMode: 'original',
+    resizeMode: "original",
     maxWidth: 1920,
     maxHeight: 0,
     scalePct: 100,
@@ -37,7 +37,7 @@
 
   // Source image state
   let sourceFile = $state<File | null>(null);
-  let sourceUrl = $state('');
+  let sourceUrl = $state("");
   let loadedImg = $state<HTMLImageElement | null>(null);
   let origDims = $state({ w: 0, h: 0 });
 
@@ -46,13 +46,13 @@
   let flipH = $state(false);
   let flipV = $state(false);
   let transformedCanvas = $state<HTMLCanvasElement | null>(null);
-  let transformedUrl = $state('');
+  let transformedUrl = $state("");
   let transformedDims = $state({ w: 0, h: 0 });
 
   // Crop state (in transformedDims coordinates)
   let crop = $state<Rect>({ x: 0, y: 0, w: 0, h: 0 });
   let draftCrop = $state<Rect>({ x: 0, y: 0, w: 0, h: 0 });
-  let cropRatio = $state<CropRatioKey>('free');
+  let cropRatio = $state<CropRatioKey>("free");
   let cropStageEl = $state<HTMLDivElement | null>(null);
 
   // Resize pixel inputs
@@ -61,46 +61,48 @@
   let lockAspect = $state(true);
 
   // Format options
-  let bgFill = $state('#ffffff');
+  let bgFill = $state("#ffffff");
 
   // View & comparison state
-  let viewMode = $state<ViewMode>('preview');
+  let viewMode = $state<ViewMode>("preview");
   let splitPos = $state(50);
   let compareWrapEl = $state<HTMLDivElement | null>(null);
-  let compareBeforeUrl = $state('');
+  let compareBeforeUrl = $state("");
 
   // Output state
   let outputCanvasEl: HTMLCanvasElement | null = null;
   let outputBlob = $state<Blob | null>(null);
-  let outputUrl = $state('');
+  let outputUrl = $state("");
   let outputSize = $state(0);
   let outDims = $state({ w: 0, h: 0 });
   let processing = $state(false);
-  let error = $state('');
+  let error = $state("");
   let imageCopied = $state(false);
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
   let fileInputEl = $state<HTMLInputElement | null>(null);
 
   // Drag state for crop & split compare
-  let activeDrag = $state<{
-    kind: 'crop';
-    dir: HandleDir;
-    startX: number;
-    startY: number;
-    startRect: Rect;
-  } | {
-    kind: 'split';
-  } | null>(null);
+  let activeDrag = $state<
+    | {
+        kind: "crop";
+        dir: HandleDir;
+        startX: number;
+        startY: number;
+        startRect: Rect;
+      }
+    | {
+        kind: "split";
+      }
+    | null
+  >(null);
 
   let isCropped = $derived(
     transformedDims.w > 0 &&
-      (crop.x !== 0 || crop.y !== 0 || crop.w !== transformedDims.w || crop.h !== transformedDims.h)
+      (crop.x !== 0 || crop.y !== 0 || crop.w !== transformedDims.w || crop.h !== transformedDims.h),
   );
 
   let savedPct = $derived(
-    sourceFile && outputSize > 0
-      ? Math.round(((sourceFile.size - outputSize) / sourceFile.size) * 100)
-      : 0
+    sourceFile && outputSize > 0 ? Math.round(((sourceFile.size - outputSize) / sourceFile.size) * 100) : 0,
   );
 
   let effectiveSourceDims = $derived({
@@ -109,7 +111,7 @@
   });
 
   function revokeUrl(url: string) {
-    if (url && url.startsWith('blob:')) URL.revokeObjectURL(url);
+    if (url && url.startsWith("blob:")) URL.revokeObjectURL(url);
   }
 
   onDestroy(() => {
@@ -121,8 +123,8 @@
   });
 
   async function onFileSelect(file: File | undefined) {
-    if (!file || !file.type.startsWith('image/')) return;
-    error = '';
+    if (!file || !file.type.startsWith("image/")) return;
+    error = "";
     revokeUrl(sourceUrl);
     sourceFile = file;
     sourceUrl = URL.createObjectURL(file);
@@ -136,7 +138,7 @@
       rotation = 0;
       flipH = false;
       flipV = false;
-      viewMode = 'preview';
+      viewMode = "preview";
       await rebuildTransformed(true);
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
@@ -147,7 +149,7 @@
     const input = e.target as HTMLInputElement;
     const file = input.files?.[0];
     onFileSelect(file);
-    input.value = '';
+    input.value = "";
   }
 
   function handleDrop(e: DragEvent) {
@@ -160,7 +162,7 @@
     const items = e.clipboardData?.items;
     if (!items) return;
     for (const item of items) {
-      if (item.type.startsWith('image/')) {
+      if (item.type.startsWith("image/")) {
         const file = item.getAsFile();
         if (file) {
           onFileSelect(file);
@@ -171,21 +173,21 @@
   }
 
   async function loadSampleImage() {
-    const canvas = document.createElement('canvas');
+    const canvas = document.createElement("canvas");
     canvas.width = 1200;
     canvas.height = 800;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
     const grad = ctx.createLinearGradient(0, 0, 1200, 800);
-    grad.addColorStop(0, '#2563eb');
-    grad.addColorStop(0.5, '#7c3aed');
-    grad.addColorStop(1, '#db2777');
+    grad.addColorStop(0, "#2563eb");
+    grad.addColorStop(0.5, "#7c3aed");
+    grad.addColorStop(1, "#db2777");
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 1200, 800);
 
     // Decorative shapes
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
     ctx.beginPath();
     ctx.arc(280, 260, 180, 0, Math.PI * 2);
     ctx.fill();
@@ -193,17 +195,17 @@
     ctx.arc(920, 560, 220, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 64px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('PWAUtil Image Studio', 600, 380);
-    ctx.font = '28px sans-serif';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-    ctx.fillText('1200 × 800 · Sample PNG', 600, 440);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 64px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("PWAUtil Image Studio", 600, 380);
+    ctx.font = "28px sans-serif";
+    ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+    ctx.fillText("1200 × 800 · Sample PNG", 600, 440);
 
-    const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
+    const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/png"));
     if (!blob) return;
-    const file = new File([blob], 'sample-studio.png', { type: 'image/png' });
+    const file = new File([blob], "sample-studio.png", { type: "image/png" });
     await onFileSelect(file);
   }
 
@@ -213,10 +215,10 @@
     const tw = swap ? loadedImg.naturalHeight : loadedImg.naturalWidth;
     const th = swap ? loadedImg.naturalWidth : loadedImg.naturalHeight;
 
-    const canvas = document.createElement('canvas');
+    const canvas = document.createElement("canvas");
     canvas.width = tw;
     canvas.height = th;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
     ctx.save();
@@ -229,7 +231,7 @@
     transformedCanvas = canvas;
     transformedDims = { w: tw, h: th };
 
-    const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'));
+    const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/png"));
     if (blob) {
       revokeUrl(transformedUrl);
       transformedUrl = URL.createObjectURL(blob);
@@ -247,19 +249,19 @@
 
   function computeTargetDims(srcW: number, srcH: number): { w: number; h: number } {
     const mode = params.state.resizeMode;
-    if (mode === 'pixels') {
+    if (mode === "pixels") {
       const w = Math.max(1, Math.round(Number(pixelW) || srcW));
       const h = Math.max(1, Math.round(Number(pixelH) || srcH));
       return { w, h };
     }
-    if (mode === 'percent') {
+    if (mode === "percent") {
       const pct = Math.max(5, Math.min(400, Number(params.state.scalePct) || 100));
       return {
         w: Math.max(1, Math.round((srcW * pct) / 100)),
         h: Math.max(1, Math.round((srcH * pct) / 100)),
       };
     }
-    if (mode === 'max') {
+    if (mode === "max") {
       const maxW = Number(params.state.maxWidth) || 0;
       const maxH = Number(params.state.maxHeight) || 0;
       let scale = 1;
@@ -276,7 +278,7 @@
   async function processImage() {
     if (!sourceFile || !transformedCanvas) return;
     processing = true;
-    error = '';
+    error = "";
     try {
       const sx = Math.max(0, Math.min(transformedDims.w - 1, crop.x));
       const sy = Math.max(0, Math.min(transformedDims.h - 1, crop.y));
@@ -286,27 +288,25 @@
       const { w: targetW, h: targetH } = computeTargetDims(sw, sh);
       outDims = { w: targetW, h: targetH };
 
-      const canvas = document.createElement('canvas');
+      const canvas = document.createElement("canvas");
       canvas.width = targetW;
       canvas.height = targetH;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('Canvas 2D unavailable');
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Canvas 2D unavailable");
 
-      if (params.state.format === 'image/jpeg') {
-        ctx.fillStyle = bgFill || '#ffffff';
+      if (params.state.format === "image/jpeg") {
+        ctx.fillStyle = bgFill || "#ffffff";
         ctx.fillRect(0, 0, targetW, targetH);
       }
 
       ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
+      ctx.imageSmoothingQuality = "high";
       ctx.drawImage(transformedCanvas, sx, sy, sw, sh, 0, 0, targetW, targetH);
       outputCanvasEl = canvas;
 
       const q = Math.max(0.05, Math.min(1, params.state.quality / 100));
-      const blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve, params.state.format, q)
-      );
-      if (!blob) throw new Error('Failed to encode image');
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, params.state.format, q));
+      if (!blob) throw new Error("Failed to encode image");
 
       revokeUrl(outputUrl);
       outputBlob = blob;
@@ -315,13 +315,13 @@
 
       // Update compareBeforeUrl if cropped so before/after align
       if (isCropped) {
-        const cmpCanvas = document.createElement('canvas');
+        const cmpCanvas = document.createElement("canvas");
         cmpCanvas.width = sw;
         cmpCanvas.height = sh;
-        const cmpCtx = cmpCanvas.getContext('2d');
+        const cmpCtx = cmpCanvas.getContext("2d");
         if (cmpCtx) {
           cmpCtx.drawImage(transformedCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
-          const cmpBlob = await new Promise<Blob | null>((r) => cmpCanvas.toBlob(r, 'image/png'));
+          const cmpBlob = await new Promise<Blob | null>((r) => cmpCanvas.toBlob(r, "image/png"));
           if (cmpBlob) {
             revokeUrl(compareBeforeUrl);
             compareBeforeUrl = URL.createObjectURL(cmpBlob);
@@ -329,11 +329,11 @@
         }
       } else {
         revokeUrl(compareBeforeUrl);
-        compareBeforeUrl = '';
+        compareBeforeUrl = "";
       }
 
-      historyStore.recordDebounced('image-tools', {
-        summary: `${sourceFile.name} → ${params.state.format.split('/')[1].toUpperCase()} (${outDims.w}×${outDims.h}, ${formatBytes(blob.size)})`,
+      historyStore.recordDebounced("image-tools", {
+        summary: `${sourceFile.name} → ${params.state.format.split("/")[1].toUpperCase()} (${outDims.w}×${outDims.h}, ${formatBytes(blob.size)})`,
         inputPreview: `${sourceFile.name} (${formatBytes(sourceFile.size)}, ${origDims.w}×${origDims.h})`,
         outputPreview: `${formatBytes(blob.size)}, ${outDims.w}×${outDims.h}`,
         params: { ...params.state },
@@ -364,7 +364,7 @@
     if (lockAspect && effectiveSourceDims.w > 0) {
       pixelH = Math.max(1, Math.round((w * effectiveSourceDims.h) / effectiveSourceDims.w));
     }
-    if (params.state.resizeMode === 'pixels') processImage();
+    if (params.state.resizeMode === "pixels") processImage();
   }
 
   function onPixelHeightInput(val: number) {
@@ -373,7 +373,7 @@
     if (lockAspect && effectiveSourceDims.h > 0) {
       pixelW = Math.max(1, Math.round((h * effectiveSourceDims.w) / effectiveSourceDims.h));
     }
-    if (params.state.resizeMode === 'pixels') processImage();
+    if (params.state.resizeMode === "pixels") processImage();
   }
 
   function rotateBy(deg: number) {
@@ -396,27 +396,27 @@
     rotation = 0;
     flipH = false;
     flipV = false;
-    params.state.resizeMode = 'original';
+    params.state.resizeMode = "original";
     params.state.scalePct = 100;
     params.state.quality = 82;
-    cropRatio = 'free';
-    viewMode = 'preview';
+    cropRatio = "free";
+    viewMode = "preview";
     rebuildTransformed(true);
   }
 
   // Crop helpers
   function getNumericRatio(key: CropRatioKey): number | null {
-    if (key === 'free') return null;
-    if (key === 'original') {
+    if (key === "free") return null;
+    if (key === "original") {
       return transformedDims.h > 0 ? transformedDims.w / transformedDims.h : null;
     }
-    const [a, b] = key.split(':').map(Number);
+    const [a, b] = key.split(":").map(Number);
     return a / b;
   }
 
   function enterCropMode() {
     draftCrop = { ...crop };
-    viewMode = 'crop';
+    viewMode = "crop";
   }
 
   function setCropRatio(key: CropRatioKey) {
@@ -443,14 +443,14 @@
 
   function resetDraftCrop() {
     draftCrop = { x: 0, y: 0, w: transformedDims.w, h: transformedDims.h };
-    cropRatio = 'free';
+    cropRatio = "free";
   }
 
   function applyCrop() {
     crop = { ...draftCrop };
     pixelW = crop.w;
     pixelH = crop.h;
-    viewMode = 'preview';
+    viewMode = "preview";
     processImage();
   }
 
@@ -459,7 +459,7 @@
     draftCrop = { ...crop };
     pixelW = transformedDims.w;
     pixelH = transformedDims.h;
-    cropRatio = 'free';
+    cropRatio = "free";
     processImage();
   }
 
@@ -468,7 +468,7 @@
     e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     activeDrag = {
-      kind: 'crop',
+      kind: "crop",
       dir,
       startX: e.clientX,
       startY: e.clientY,
@@ -477,7 +477,7 @@
   }
 
   function onCropPointerMove(e: PointerEvent) {
-    if (!activeDrag || activeDrag.kind !== 'crop' || !cropStageEl) return;
+    if (!activeDrag || activeDrag.kind !== "crop" || !cropStageEl) return;
     const rect = cropStageEl.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
 
@@ -492,7 +492,7 @@
     const minSize = 16;
     const ratio = getNumericRatio(cropRatio);
 
-    if (activeDrag.dir === 'move') {
+    if (activeDrag.dir === "move") {
       draftCrop = {
         x: Math.max(0, Math.min(tw - s.w, s.x + dx)),
         y: Math.max(0, Math.min(th - s.h, s.y + dy)),
@@ -507,16 +507,16 @@
     let right = s.x + s.w;
     let bottom = s.y + s.h;
 
-    if (activeDrag.dir.includes('w')) left = Math.max(0, Math.min(right - minSize, s.x + dx));
-    if (activeDrag.dir.includes('e')) right = Math.min(tw, Math.max(left + minSize, s.x + s.w + dx));
-    if (activeDrag.dir.includes('n')) top = Math.max(0, Math.min(bottom - minSize, s.y + dy));
-    if (activeDrag.dir.includes('s')) bottom = Math.min(th, Math.max(top + minSize, s.y + s.h + dy));
+    if (activeDrag.dir.includes("w")) left = Math.max(0, Math.min(right - minSize, s.x + dx));
+    if (activeDrag.dir.includes("e")) right = Math.min(tw, Math.max(left + minSize, s.x + s.w + dx));
+    if (activeDrag.dir.includes("n")) top = Math.max(0, Math.min(bottom - minSize, s.y + dy));
+    if (activeDrag.dir.includes("s")) bottom = Math.min(th, Math.max(top + minSize, s.y + s.h + dy));
 
     let w = right - left;
     let h = bottom - top;
 
     if (ratio) {
-      if (activeDrag.dir === 'n' || activeDrag.dir === 's') {
+      if (activeDrag.dir === "n" || activeDrag.dir === "s") {
         w = Math.round(h * ratio);
         if (left + w > tw) {
           w = tw - left;
@@ -529,8 +529,8 @@
           w = Math.round(h * ratio);
         }
       }
-      if (activeDrag.dir.includes('w')) left = Math.max(0, right - w);
-      if (activeDrag.dir.includes('n')) top = Math.max(0, bottom - h);
+      if (activeDrag.dir.includes("w")) left = Math.max(0, right - w);
+      if (activeDrag.dir.includes("n")) top = Math.max(0, bottom - h);
     }
 
     draftCrop = {
@@ -548,12 +548,12 @@
   function startSplitDrag(e: PointerEvent) {
     e.preventDefault();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    activeDrag = { kind: 'split' };
+    activeDrag = { kind: "split" };
     updateSplitFromEvent(e);
   }
 
   function onSplitMove(e: PointerEvent) {
-    if (!activeDrag || activeDrag.kind !== 'split') return;
+    if (!activeDrag || activeDrag.kind !== "split") return;
     updateSplitFromEvent(e);
   }
 
@@ -567,9 +567,9 @@
 
   function downloadResult() {
     if (!outputUrl || !sourceFile) return;
-    const ext = params.state.format.split('/')[1].replace('jpeg', 'jpg');
-    const base = sourceFile.name.replace(/\.[^.]+$/, '');
-    const a = document.createElement('a');
+    const ext = params.state.format.split("/")[1].replace("jpeg", "jpg");
+    const base = sourceFile.name.replace(/\.[^.]+$/, "");
+    const a = document.createElement("a");
     a.href = outputUrl;
     a.download = `${base}-optimized.${ext}`;
     a.click();
@@ -579,8 +579,8 @@
     if (!outputCanvasEl || !outputBlob) return;
     try {
       let blobToCopy = outputBlob;
-      if (blobToCopy.type !== 'image/png') {
-        const pngBlob = await new Promise<Blob | null>((r) => outputCanvasEl!.toBlob(r, 'image/png'));
+      if (blobToCopy.type !== "image/png") {
+        const pngBlob = await new Promise<Blob | null>((r) => outputCanvasEl!.toBlob(r, "image/png"));
         if (pngBlob) blobToCopy = pngBlob;
       }
       await navigator.clipboard.write([new ClipboardItem({ [blobToCopy.type]: blobToCopy })]);
@@ -595,13 +595,7 @@
 
 <svelte:window onpaste={handlePaste} />
 
-<input
-  type="file"
-  accept="image/*"
-  bind:this={fileInputEl}
-  onchange={handleInputChange}
-  style="display: none"
-/>
+<input type="file" accept="image/*" bind:this={fileInputEl} onchange={handleInputChange} style="display: none" />
 
 {#if !sourceFile}
   <div class="panel">
@@ -611,15 +605,15 @@
       ondragover={(e) => e.preventDefault()}
       ondrop={handleDrop}
       onclick={() => fileInputEl?.click()}
-      onkeydown={(e) => e.key === 'Enter' && fileInputEl?.click()}
+      onkeydown={(e) => e.key === "Enter" && fileInputEl?.click()}
       role="button"
       tabindex="0"
     >
       <div class="drop-icon">
         <Icon name="upload" size={28} />
       </div>
-      <div class="drop-title">{t('img.dropTitle')}</div>
-      <div class="drop-hint">{t('img.dropHint')}</div>
+      <div class="drop-title">{t("img.dropTitle")}</div>
+      <div class="drop-hint">{t("img.dropHint")}</div>
       <div class="drop-badges">
         <span class="badge">PNG</span>
         <span class="badge">JPEG</span>
@@ -637,7 +631,7 @@
         }}
       >
         <Icon name="sparkles" size={14} />
-        {t('img.loadSample')}
+        {t("img.loadSample")}
       </button>
     </div>
   </div>
@@ -655,19 +649,19 @@
 
       <button type="button" class="btn btn-sm" onclick={() => fileInputEl?.click()}>
         <Icon name="upload" size={14} />
-        {t('img.replace')}
+        {t("img.replace")}
       </button>
       <button type="button" class="btn btn-sm btn-ghost" onclick={resetAll}>
         <Icon name="refresh" size={14} />
-        {t('img.resetAll')}
+        {t("img.resetAll")}
       </button>
       <button type="button" class="btn btn-sm" onclick={copyImage} disabled={!outputBlob}>
-        <Icon name={imageCopied ? 'check' : 'copy'} size={14} />
-        {imageCopied ? t('img.imageCopied') : t('img.copyImage')}
+        <Icon name={imageCopied ? "check" : "copy"} size={14} />
+        {imageCopied ? t("img.imageCopied") : t("img.copyImage")}
       </button>
       <button type="button" class="btn btn-primary btn-sm" onclick={downloadResult} disabled={!outputUrl}>
         <Icon name="download" size={14} />
-        {t('common.download')}
+        {t("common.download")}
       </button>
     </div>
 
@@ -680,42 +674,30 @@
       <div class="studio-main">
         <div class="viewport-bar">
           <div class="segmented">
-            <button
-              type="button"
-              class:active={viewMode === 'preview'}
-              onclick={() => (viewMode = 'preview')}
-            >
-              {t('img.tabPreview')}
+            <button type="button" class:active={viewMode === "preview"} onclick={() => (viewMode = "preview")}>
+              {t("img.tabPreview")}
             </button>
-            <button
-              type="button"
-              class:active={viewMode === 'compare'}
-              onclick={() => (viewMode = 'compare')}
-            >
-              {t('img.tabCompare')}
+            <button type="button" class:active={viewMode === "compare"} onclick={() => (viewMode = "compare")}>
+              {t("img.tabCompare")}
             </button>
-            <button
-              type="button"
-              class:active={viewMode === 'crop'}
-              onclick={enterCropMode}
-            >
+            <button type="button" class:active={viewMode === "crop"} onclick={enterCropMode}>
               <Icon name="crop" size={13} />
-              {t('img.tabCrop')}
+              {t("img.tabCrop")}
             </button>
           </div>
 
           <div class="transform-btns">
-            <button type="button" class="btn btn-sm" title={t('img.rotateLeft')} onclick={() => rotateBy(-90)}>
+            <button type="button" class="btn btn-sm" title={t("img.rotateLeft")} onclick={() => rotateBy(-90)}>
               <Icon name="rotate-ccw" size={14} />
             </button>
-            <button type="button" class="btn btn-sm" title={t('img.rotateRight')} onclick={() => rotateBy(90)}>
+            <button type="button" class="btn btn-sm" title={t("img.rotateRight")} onclick={() => rotateBy(90)}>
               <Icon name="rotate-cw" size={14} />
             </button>
             <button
               type="button"
               class="btn btn-sm"
               class:btn-primary={flipH}
-              title={t('img.flipH')}
+              title={t("img.flipH")}
               onclick={toggleFlipH}
             >
               <Icon name="flip-h" size={14} />
@@ -724,7 +706,7 @@
               type="button"
               class="btn btn-sm"
               class:btn-primary={flipV}
-              title={t('img.flipV')}
+              title={t("img.flipV")}
               onclick={toggleFlipV}
             >
               <Icon name="flip-v" size={14} />
@@ -734,17 +716,13 @@
 
         <!-- Viewport Canvas Area -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div
-          class="viewport-stage checkerboard"
-          ondragover={(e) => e.preventDefault()}
-          ondrop={handleDrop}
-        >
-          {#if viewMode === 'preview' && outputUrl}
+        <div class="viewport-stage checkerboard" ondragover={(e) => e.preventDefault()} ondrop={handleDrop}>
+          {#if viewMode === "preview" && outputUrl}
             <img src={outputUrl} alt="Output preview" class="stage-img" />
             {#if processing}
               <span class="badge stage-badge">Processing...</span>
             {/if}
-          {:else if viewMode === 'compare' && outputUrl && (compareBeforeUrl || transformedUrl)}
+          {:else if viewMode === "compare" && outputUrl && (compareBeforeUrl || transformedUrl)}
             <div
               class="compare-wrap"
               bind:this={compareWrapEl}
@@ -753,27 +731,17 @@
               onpointerup={stopDrag}
               onpointercancel={stopDrag}
             >
-              <img
-                src={outputUrl}
-                alt="After"
-                class="stage-img compare-after"
-                draggable="false"
-              />
+              <img src={outputUrl} alt="After" class="stage-img compare-after" draggable="false" />
               <div class="compare-before-clip" style="clip-path: inset(0 {100 - splitPos}% 0 0);">
-                <img
-                  src={compareBeforeUrl || transformedUrl}
-                  alt="Before"
-                  class="stage-img"
-                  draggable="false"
-                />
+                <img src={compareBeforeUrl || transformedUrl} alt="Before" class="stage-img" draggable="false" />
               </div>
               <div class="split-divider" style="left: {splitPos}%;">
                 <div class="split-handle">↔</div>
               </div>
-              <span class="compare-tag compare-tag-left">{t('img.before')}</span>
-              <span class="compare-tag compare-tag-right">{t('img.after')}</span>
+              <span class="compare-tag compare-tag-left">{t("img.before")}</span>
+              <span class="compare-tag compare-tag-right">{t("img.after")}</span>
             </div>
-          {:else if viewMode === 'crop' && transformedUrl}
+          {:else if viewMode === "crop" && transformedUrl}
             <div
               class="crop-stage"
               bind:this={cropStageEl}
@@ -790,15 +758,12 @@
                 <div
                   class="crop-box"
                   style="left: {leftPct}%; top: {topPct}%; width: {widthPct}%; height: {heightPct}%;"
-                  onpointerdown={(e) => startCropDrag(e, 'move')}
+                  onpointerdown={(e) => startCropDrag(e, "move")}
                 >
                   <div class="crop-grid"></div>
                   <div class="crop-dims-pill">{draftCrop.w} × {draftCrop.h}</div>
-                  {#each ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as HandleDir[] as dir}
-                    <div
-                      class="crop-handle handle-{dir}"
-                      onpointerdown={(e) => startCropDrag(e, dir)}
-                    ></div>
+                  {#each ["nw", "n", "ne", "e", "se", "s", "sw", "w"] as HandleDir[] as dir}
+                    <div class="crop-handle handle-{dir}" onpointerdown={(e) => startCropDrag(e, dir)}></div>
                   {/each}
                 </div>
               {/if}
@@ -806,18 +771,18 @@
           {/if}
         </div>
 
-        {#if viewMode === 'crop'}
+        {#if viewMode === "crop"}
           <div class="crop-toolbar">
             <div class="crop-ratios">
-              <span class="field-label">{t('img.cropRatio')}:</span>
-              {#each (['free', 'original', '1:1', '4:3', '16:9', '3:2', '9:16'] as CropRatioKey[]) as r}
+              <span class="field-label">{t("img.cropRatio")}:</span>
+              {#each ["free", "original", "1:1", "4:3", "16:9", "3:2", "9:16"] as CropRatioKey[] as r}
                 <button
                   type="button"
                   class="btn btn-sm"
                   class:btn-primary={cropRatio === r}
                   onclick={() => setCropRatio(r)}
                 >
-                  {r === 'free' ? t('img.cropFree') : r === 'original' ? t('img.cropOriginal') : r}
+                  {r === "free" ? t("img.cropFree") : r === "original" ? t("img.cropOriginal") : r}
                 </button>
               {/each}
             </div>
@@ -864,11 +829,11 @@
               </label>
               <div class="toolbar-spacer"></div>
               <button type="button" class="btn btn-sm" onclick={resetDraftCrop}>
-                {t('img.cropReset')}
+                {t("img.cropReset")}
               </button>
               <button type="button" class="btn btn-primary btn-sm" onclick={applyCrop}>
                 <Icon name="check" size={14} />
-                {t('img.cropApply')}
+                {t("img.cropApply")}
               </button>
             </div>
           </div>
@@ -878,18 +843,18 @@
         <div class="stat-grid">
           <div class="stat-card">
             <div class="stat-value">{formatBytes(sourceFile.size)}</div>
-            <div class="stat-label">{t('img.originalSize')} ({origDims.w}×{origDims.h})</div>
+            <div class="stat-label">{t("img.originalSize")} ({origDims.w}×{origDims.h})</div>
           </div>
           <div class="stat-card">
             <div class="stat-value">{formatBytes(outputSize)}</div>
-            <div class="stat-label">{t('img.outputSize')} ({outDims.w}×{outDims.h})</div>
+            <div class="stat-label">{t("img.outputSize")} ({outDims.w}×{outDims.h})</div>
           </div>
           <div class="stat-card">
             <div class="stat-value" style="color: {savedPct >= 0 ? 'var(--success)' : 'var(--warning)'}">
               {savedPct >= 0 ? `-${savedPct}%` : `+${Math.abs(savedPct)}%`}
             </div>
             <div class="stat-label">
-              {savedPct >= 0 ? t('img.saved', { pct: savedPct }) : t('img.larger', { pct: Math.abs(savedPct) })}
+              {savedPct >= 0 ? t("img.saved", { pct: savedPct }) : t("img.larger", { pct: Math.abs(savedPct) })}
             </div>
           </div>
         </div>
@@ -899,44 +864,38 @@
       <aside class="studio-sidebar">
         <!-- Format & Quality -->
         <section class="ctrl-card">
-          <div class="field-label">{t('img.formatSection')}</div>
+          <div class="field-label">{t("img.formatSection")}</div>
           <div class="segmented full-width">
             <button
               type="button"
-              class:active={params.state.format === 'image/webp'}
-              onclick={() => (params.state.format = 'image/webp')}
+              class:active={params.state.format === "image/webp"}
+              onclick={() => (params.state.format = "image/webp")}
             >
               WebP
             </button>
             <button
               type="button"
-              class:active={params.state.format === 'image/jpeg'}
-              onclick={() => (params.state.format = 'image/jpeg')}
+              class:active={params.state.format === "image/jpeg"}
+              onclick={() => (params.state.format = "image/jpeg")}
             >
               JPEG
             </button>
             <button
               type="button"
-              class:active={params.state.format === 'image/png'}
-              onclick={() => (params.state.format = 'image/png')}
+              class:active={params.state.format === "image/png"}
+              onclick={() => (params.state.format = "image/png")}
             >
               PNG
             </button>
           </div>
 
-          {#if params.state.format !== 'image/png'}
+          {#if params.state.format !== "image/png"}
             <div class="ctrl-row">
               <div class="ctrl-row-head">
-                <span>{t('img.quality')}</span>
+                <span>{t("img.quality")}</span>
                 <strong>{params.state.quality}%</strong>
               </div>
-              <input
-                type="range"
-                min="10"
-                max="100"
-                class="range-full"
-                bind:value={params.state.quality}
-              />
+              <input type="range" min="10" max="100" class="range-full" bind:value={params.state.quality} />
               <div class="preset-pills">
                 <button
                   type="button"
@@ -944,7 +903,7 @@
                   class:btn-primary={params.state.quality === 92}
                   onclick={() => (params.state.quality = 92)}
                 >
-                  {t('img.qualityHigh')} 92%
+                  {t("img.qualityHigh")} 92%
                 </button>
                 <button
                   type="button"
@@ -952,7 +911,7 @@
                   class:btn-primary={params.state.quality === 82}
                   onclick={() => (params.state.quality = 82)}
                 >
-                  {t('img.qualityBalanced')} 82%
+                  {t("img.qualityBalanced")} 82%
                 </button>
                 <button
                   type="button"
@@ -960,30 +919,30 @@
                   class:btn-primary={params.state.quality === 60}
                   onclick={() => (params.state.quality = 60)}
                 >
-                  {t('img.qualityCompact')} 60%
+                  {t("img.qualityCompact")} 60%
                 </button>
               </div>
             </div>
           {/if}
 
-          {#if params.state.format === 'image/jpeg'}
+          {#if params.state.format === "image/jpeg"}
             <div class="ctrl-row-inline">
-              <span>{t('img.bgFill')}</span>
+              <span>{t("img.bgFill")}</span>
               <div class="color-choices">
                 <button
                   type="button"
                   class="color-dot"
                   style="background: #ffffff"
-                  class:selected={bgFill === '#ffffff'}
-                  onclick={() => (bgFill = '#ffffff')}
+                  class:selected={bgFill === "#ffffff"}
+                  onclick={() => (bgFill = "#ffffff")}
                   aria-label="White"
                 ></button>
                 <button
                   type="button"
                   class="color-dot"
                   style="background: #000000"
-                  class:selected={bgFill === '#000000'}
-                  onclick={() => (bgFill = '#000000')}
+                  class:selected={bgFill === "#000000"}
+                  onclick={() => (bgFill = "#000000")}
                   aria-label="Black"
                 ></button>
                 <input type="color" bind:value={bgFill} class="color-picker" />
@@ -994,46 +953,46 @@
 
         <!-- Resize -->
         <section class="ctrl-card">
-          <div class="field-label">{t('img.resizeSection')}</div>
+          <div class="field-label">{t("img.resizeSection")}</div>
           <div class="segmented full-width">
             <button
               type="button"
-              class:active={params.state.resizeMode === 'original'}
-              onclick={() => (params.state.resizeMode = 'original')}
+              class:active={params.state.resizeMode === "original"}
+              onclick={() => (params.state.resizeMode = "original")}
             >
-              {t('img.resizeOriginal')}
+              {t("img.resizeOriginal")}
             </button>
             <button
               type="button"
-              class:active={params.state.resizeMode === 'pixels'}
+              class:active={params.state.resizeMode === "pixels"}
               onclick={() => {
                 pixelW = effectiveSourceDims.w;
                 pixelH = effectiveSourceDims.h;
-                params.state.resizeMode = 'pixels';
+                params.state.resizeMode = "pixels";
               }}
             >
-              {t('img.resizePixels')}
+              {t("img.resizePixels")}
             </button>
             <button
               type="button"
-              class:active={params.state.resizeMode === 'percent'}
-              onclick={() => (params.state.resizeMode = 'percent')}
+              class:active={params.state.resizeMode === "percent"}
+              onclick={() => (params.state.resizeMode = "percent")}
             >
-              {t('img.resizePercent')}
+              {t("img.resizePercent")}
             </button>
             <button
               type="button"
-              class:active={params.state.resizeMode === 'max'}
-              onclick={() => (params.state.resizeMode = 'max')}
+              class:active={params.state.resizeMode === "max"}
+              onclick={() => (params.state.resizeMode = "max")}
             >
-              {t('img.resizeMax')}
+              {t("img.resizeMax")}
             </button>
           </div>
 
-          {#if params.state.resizeMode === 'pixels'}
+          {#if params.state.resizeMode === "pixels"}
             <div class="pixel-grid">
               <label class="field-group">
-                <span class="sub-label">{t('img.width')}</span>
+                <span class="sub-label">{t("img.width")}</span>
                 <input
                   type="number"
                   class="input"
@@ -1047,13 +1006,13 @@
                 type="button"
                 class="btn btn-sm lock-btn"
                 class:btn-primary={lockAspect}
-                title={t('img.lockRatio')}
+                title={t("img.lockRatio")}
                 onclick={() => (lockAspect = !lockAspect)}
               >
-                <Icon name={lockAspect ? 'lock' : 'unlock'} size={14} />
+                <Icon name={lockAspect ? "lock" : "unlock"} size={14} />
               </button>
               <label class="field-group">
-                <span class="sub-label">{t('img.height')}</span>
+                <span class="sub-label">{t("img.height")}</span>
                 <input
                   type="number"
                   class="input"
@@ -1064,20 +1023,13 @@
                 />
               </label>
             </div>
-          {:else if params.state.resizeMode === 'percent'}
+          {:else if params.state.resizeMode === "percent"}
             <div class="ctrl-row">
               <div class="ctrl-row-head">
-                <span>{t('img.scale')}</span>
+                <span>{t("img.scale")}</span>
                 <strong>{params.state.scalePct}% ({outDims.w}×{outDims.h})</strong>
               </div>
-              <input
-                type="range"
-                min="10"
-                max="200"
-                step="5"
-                class="range-full"
-                bind:value={params.state.scalePct}
-              />
+              <input type="range" min="10" max="200" step="5" class="range-full" bind:value={params.state.scalePct} />
               <div class="preset-pills">
                 {#each [25, 50, 75, 100, 150] as pct}
                   <button
@@ -1091,41 +1043,41 @@
                 {/each}
               </div>
             </div>
-          {:else if params.state.resizeMode === 'max'}
+          {:else if params.state.resizeMode === "max"}
             <div class="max-grid">
               <label class="field-group">
-                <span class="sub-label">{t('img.maxWidth')}</span>
+                <span class="sub-label">{t("img.maxWidth")}</span>
                 <input type="number" class="input" min="0" step="100" bind:value={params.state.maxWidth} />
               </label>
               <label class="field-group">
-                <span class="sub-label">{t('img.maxHeight')}</span>
+                <span class="sub-label">{t("img.maxHeight")}</span>
                 <input type="number" class="input" min="0" step="100" bind:value={params.state.maxHeight} />
               </label>
             </div>
-            <div class="sub-hint">{t('img.zeroUnlimited')}</div>
+            <div class="sub-hint">{t("img.zeroUnlimited")}</div>
           {/if}
         </section>
 
         <!-- Crop Summary -->
         <section class="ctrl-card">
-          <div class="field-label">{t('img.cropSection')}</div>
+          <div class="field-label">{t("img.cropSection")}</div>
           <div class="crop-summary">
             {#if isCropped}
               <span class="badge badge-primary">
-                {t('img.cropActive', { w: crop.w, h: crop.h, x: crop.x, y: crop.y })}
+                {t("img.cropActive", { w: crop.w, h: crop.h, x: crop.x, y: crop.y })}
               </span>
             {:else}
-              <span class="sub-hint">{t('img.cropNone')}</span>
+              <span class="sub-hint">{t("img.cropNone")}</span>
             {/if}
           </div>
           <div class="preset-pills">
             <button type="button" class="btn btn-sm" onclick={enterCropMode}>
               <Icon name="crop" size={14} />
-              {t('img.editCrop')}
+              {t("img.editCrop")}
             </button>
             {#if isCropped}
               <button type="button" class="btn btn-sm btn-danger" onclick={clearCrop}>
-                {t('img.clearCrop')}
+                {t("img.clearCrop")}
               </button>
             {/if}
           </div>
@@ -1148,7 +1100,9 @@
     border-radius: var(--radius-md);
     cursor: pointer;
     text-align: center;
-    transition: border-color 0.15s, background 0.15s;
+    transition:
+      border-color 0.15s,
+      background 0.15s;
   }
 
   .drop-hero:hover {
@@ -1262,13 +1216,16 @@
 
   .checkerboard {
     background-color: var(--bg);
-    background-image:
-      linear-gradient(45deg, var(--bg-subtle) 25%, transparent 25%),
+    background-image: linear-gradient(45deg, var(--bg-subtle) 25%, transparent 25%),
       linear-gradient(-45deg, var(--bg-subtle) 25%, transparent 25%),
       linear-gradient(45deg, transparent 75%, var(--bg-subtle) 75%),
       linear-gradient(-45deg, transparent 75%, var(--bg-subtle) 75%);
     background-size: 16px 16px;
-    background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+    background-position:
+      0 0,
+      0 8px,
+      8px -8px,
+      -8px 0;
   }
 
   .stage-img {
@@ -1373,8 +1330,7 @@
   .crop-grid {
     position: absolute;
     inset: 0;
-    background-image:
-      linear-gradient(to right, rgba(255, 255, 255, 0.35) 1px, transparent 1px),
+    background-image: linear-gradient(to right, rgba(255, 255, 255, 0.35) 1px, transparent 1px),
       linear-gradient(to bottom, rgba(255, 255, 255, 0.35) 1px, transparent 1px);
     background-size: 33.333% 33.333%;
     pointer-events: none;
@@ -1402,14 +1358,50 @@
     border-radius: 2px;
   }
 
-  .handle-nw { top: -6px; left: -6px; cursor: nwse-resize; }
-  .handle-n  { top: -6px; left: 50%; transform: translateX(-50%); cursor: ns-resize; }
-  .handle-ne { top: -6px; right: -6px; cursor: nesw-resize; }
-  .handle-e  { top: 50%; right: -6px; transform: translateY(-50%); cursor: ew-resize; }
-  .handle-se { bottom: -6px; right: -6px; cursor: nwse-resize; }
-  .handle-s  { bottom: -6px; left: 50%; transform: translateX(-50%); cursor: ns-resize; }
-  .handle-sw { bottom: -6px; left: -6px; cursor: nesw-resize; }
-  .handle-w  { top: 50%; left: -6px; transform: translateY(-50%); cursor: ew-resize; }
+  .handle-nw {
+    top: -6px;
+    left: -6px;
+    cursor: nwse-resize;
+  }
+  .handle-n {
+    top: -6px;
+    left: 50%;
+    transform: translateX(-50%);
+    cursor: ns-resize;
+  }
+  .handle-ne {
+    top: -6px;
+    right: -6px;
+    cursor: nesw-resize;
+  }
+  .handle-e {
+    top: 50%;
+    right: -6px;
+    transform: translateY(-50%);
+    cursor: ew-resize;
+  }
+  .handle-se {
+    bottom: -6px;
+    right: -6px;
+    cursor: nwse-resize;
+  }
+  .handle-s {
+    bottom: -6px;
+    left: 50%;
+    transform: translateX(-50%);
+    cursor: ns-resize;
+  }
+  .handle-sw {
+    bottom: -6px;
+    left: -6px;
+    cursor: nesw-resize;
+  }
+  .handle-w {
+    top: 50%;
+    left: -6px;
+    transform: translateY(-50%);
+    cursor: ew-resize;
+  }
 
   .crop-toolbar {
     display: flex;

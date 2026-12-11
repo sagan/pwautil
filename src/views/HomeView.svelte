@@ -1,16 +1,16 @@
 <script lang="ts">
-  import Icon from '../lib/components/Icon.svelte';
-  import ToolCard from '../lib/components/ToolCard.svelte';
-  import { CATEGORIES, TOOLS, getToolById } from '../lib/tools/registry';
-  import { historyStore } from '../lib/storage/history.svelte';
-  import { router } from '../lib/router/router.svelte';
-  import { t } from '../lib/i18n/i18n.svelte';
+  import Icon from "../lib/components/Icon.svelte";
+  import ToolCard from "../lib/components/ToolCard.svelte";
+  import { CATEGORIES, TOOLS, getToolById } from "../lib/tools/registry";
+  import { historyStore } from "../lib/storage/history.svelte";
+  import { router } from "../lib/router/router.svelte";
+  import { t } from "../lib/i18n/i18n.svelte";
 
-  let activeCategory = $state<string>('all');
-  let filterText = $state('');
+  let activeCategory = $state<string>("all");
+  let filterText = $state("");
 
   let favoriteTools = $derived(
-    historyStore.favorites.map((id) => getToolById(id)).filter((x): x is NonNullable<typeof x> => !!x)
+    historyStore.favorites.map((id) => getToolById(id)).filter((x): x is NonNullable<typeof x> => !!x),
   );
 
   let recentItems = $derived(
@@ -21,13 +21,13 @@
         if (!tool) return null;
         return { tool, params: historyStore.latestForTool(id)?.params };
       })
-      .filter((x): x is NonNullable<typeof x> => x !== null)
+      .filter((x): x is NonNullable<typeof x> => x !== null),
   );
 
   let filteredTools = $derived.by(() => {
     const q = filterText.trim().toLowerCase();
     return TOOLS.filter((tool) => {
-      if (activeCategory !== 'all' && tool.category !== activeCategory) return false;
+      if (activeCategory !== "all" && tool.category !== activeCategory) return false;
       if (!q) return true;
       return (
         t(tool.nameKey).toLowerCase().includes(q) ||
@@ -41,7 +41,7 @@
 {#if favoriteTools.length > 0}
   <section class="section">
     <div class="section-header">
-      <h2><Icon name="star-filled" size={16} /> {t('nav.favorites')}</h2>
+      <h2><Icon name="star-filled" size={16} /> {t("nav.favorites")}</h2>
     </div>
     <div class="tool-grid">
       {#each favoriteTools as tool (tool.id)}
@@ -54,16 +54,16 @@
 {#if recentItems.length > 0}
   <section class="section">
     <div class="section-header">
-      <h2><Icon name="clock" size={16} /> {t('common.recentUsed')}</h2>
+      <h2><Icon name="clock" size={16} /> {t("common.recentUsed")}</h2>
       <a
         href="/history"
         class="section-link"
         onclick={(e) => {
           e.preventDefault();
-          router.navigate('/history');
+          router.navigate("/history");
         }}
       >
-        {t('nav.history')} →
+        {t("nav.history")} →
       </a>
     </div>
     <div class="tool-grid">
@@ -80,10 +80,10 @@
       <button
         type="button"
         class="pill"
-        class:active={activeCategory === 'all'}
-        onclick={() => (activeCategory = 'all')}
+        class:active={activeCategory === "all"}
+        onclick={() => (activeCategory = "all")}
       >
-        {t('common.allTools')} ({TOOLS.length})
+        {t("common.allTools")} ({TOOLS.length})
       </button>
       {#each CATEGORIES as cat}
         <button
@@ -99,27 +99,22 @@
     </div>
 
     <div class="inline-search">
-      <input
-        type="search"
-        class="input"
-        placeholder={t('nav.searchShort')}
-        bind:value={filterText}
-      />
+      <input type="search" class="input" placeholder={t("nav.searchShort")} bind:value={filterText} />
     </div>
   </div>
 
   {#if filteredTools.length === 0}
     <div class="empty-box">
-      <p>{t('nav.noResults')}</p>
+      <p>{t("nav.noResults")}</p>
       <button
         type="button"
         class="btn btn-sm"
         onclick={() => {
-          filterText = '';
-          activeCategory = 'all';
+          filterText = "";
+          activeCategory = "all";
         }}
       >
-        {t('nav.clearSearch')}
+        {t("nav.clearSearch")}
       </button>
     </div>
   {:else}

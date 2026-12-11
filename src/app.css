@@ -1,8 +1,8 @@
 :root {
-  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC',
-    'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
-  --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, 'Liberation Mono',
-    monospace;
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
 
   --bg: #f8fafc;
   --bg-elevated: #ffffff;
@@ -38,7 +38,7 @@
   --header-height: 58px;
 }
 
-[data-theme='dark'] {
+[data-theme="dark"] {
   --bg: #0b1120;
   --bg-elevated: #111827;
   --bg-subtle: #1e293b;
@@ -77,13 +77,19 @@ html,
 body {
   margin: 0;
   padding: 0;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
-  min-height: 100%;
+}
+
+#app {
+  height: 100%;
 }
 
 a {
@@ -169,7 +175,9 @@ button {
   border-radius: var(--radius-sm);
   padding: 8px 11px;
   color: var(--text);
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
 }
 
 .input:focus,
@@ -204,7 +212,10 @@ button {
   font-weight: 500;
   font-size: 13px;
   line-height: 1.2;
-  transition: background 0.15s, border-color 0.15s, color 0.15s;
+  transition:
+    background 0.15s,
+    border-color 0.15s,
+    color 0.15s;
   white-space: nowrap;
 }
 
@@ -269,7 +280,9 @@ button {
   font-size: 13px;
   font-weight: 500;
   color: var(--text-secondary);
-  transition: background 0.15s, color 0.15s;
+  transition:
+    background 0.15s,
+    color 0.15s;
 }
 
 .segmented button.active {

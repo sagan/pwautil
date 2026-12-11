@@ -1,4 +1,4 @@
-import { getLineColFromOffset, type ParseResult, type StringifyOptions, type StringifyResult } from './types';
+import { getLineColFromOffset, type ParseResult, type StringifyOptions, type StringifyResult } from "./types";
 
 class TomlParseError extends Error {
   line: number;
@@ -11,13 +11,13 @@ class TomlParseError extends Error {
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date);
+  return v !== null && typeof v === "object" && !Array.isArray(v) && !(v instanceof Date);
 }
 
 export function parseToml(input: string): ParseResult {
-  const src = input.replace(/^\uFEFF/, '');
+  const src = input.replace(/^\uFEFF/, "");
   if (!src.trim()) {
-    return { ok: false, error: 'Empty TOML input' };
+    return { ok: false, error: "Empty TOML input" };
   }
 
   let pos = 0;
@@ -29,20 +29,20 @@ export function parseToml(input: string): ParseResult {
   };
 
   const skipSpaces = () => {
-    while (pos < len && (src[pos] === ' ' || src[pos] === '\t')) pos++;
+    while (pos < len && (src[pos] === " " || src[pos] === "\t")) pos++;
   };
 
   const skipComment = () => {
-    if (src[pos] === '#') {
-      while (pos < len && src[pos] !== '\n') pos++;
+    if (src[pos] === "#") {
+      while (pos < len && src[pos] !== "\n") pos++;
     }
   };
 
   const skipWsAndComments = () => {
     while (pos < len) {
-      if (src[pos] === ' ' || src[pos] === '\t' || src[pos] === '\r' || src[pos] === '\n') {
+      if (src[pos] === " " || src[pos] === "\t" || src[pos] === "\r" || src[pos] === "\n") {
         pos++;
-      } else if (src[pos] === '#') {
+      } else if (src[pos] === "#") {
         skipComment();
       } else {
         break;
@@ -54,8 +54,8 @@ export function parseToml(input: string): ParseResult {
     skipSpaces();
     skipComment();
     if (pos < len) {
-      if (src[pos] === '\r') pos++;
-      if (pos < len && src[pos] === '\n') {
+      if (src[pos] === "\r") pos++;
+      if (pos < len && src[pos] === "\n") {
         pos++;
       } else if (pos < len) {
         fail(`Unexpected trailing character '${src[pos]}'`, pos);
@@ -67,13 +67,13 @@ export function parseToml(input: string): ParseResult {
     const start = pos;
     if (multiline) {
       pos += 3;
-      if (src[pos] === '\r') pos++;
-      if (src[pos] === '\n') pos++;
+      if (src[pos] === "\r") pos++;
+      if (src[pos] === "\n") pos++;
     } else {
       pos += 1;
     }
 
-    let out = '';
+    let out = "";
     while (pos < len) {
       if (multiline && src.startsWith('"""', pos)) {
         pos += 3;
@@ -90,41 +90,55 @@ export function parseToml(input: string): ParseResult {
         pos++;
         return out;
       }
-      if (!multiline && (ch === '\n' || ch === '\r')) {
-        fail('Unterminated basic string', start);
+      if (!multiline && (ch === "\n" || ch === "\r")) {
+        fail("Unterminated basic string", start);
       }
-      if (ch === '\\') {
+      if (ch === "\\") {
         pos++;
-        if (pos >= len) fail('Unterminated escape sequence', pos);
+        if (pos >= len) fail("Unterminated escape sequence", pos);
         const esc = src[pos++];
         switch (esc) {
-          case 'b': out += '\b'; break;
-          case 't': out += '\t'; break;
-          case 'n': out += '\n'; break;
-          case 'f': out += '\f'; break;
-          case 'r': out += '\r'; break;
-          case '"': out += '"'; break;
-          case '\\': out += '\\'; break;
-          case 'u': {
+          case "b":
+            out += "\b";
+            break;
+          case "t":
+            out += "\t";
+            break;
+          case "n":
+            out += "\n";
+            break;
+          case "f":
+            out += "\f";
+            break;
+          case "r":
+            out += "\r";
+            break;
+          case '"':
+            out += '"';
+            break;
+          case "\\":
+            out += "\\";
+            break;
+          case "u": {
             const hex = src.slice(pos, pos + 4);
-            if (!/^[0-9a-fA-F]{4}$/.test(hex)) fail('Invalid \\uXXXX escape', pos);
+            if (!/^[0-9a-fA-F]{4}$/.test(hex)) fail("Invalid \\uXXXX escape", pos);
             out += String.fromCodePoint(parseInt(hex, 16));
             pos += 4;
             break;
           }
-          case 'U': {
+          case "U": {
             const hex = src.slice(pos, pos + 8);
-            if (!/^[0-9a-fA-F]{8}$/.test(hex)) fail('Invalid \\UXXXXXXXX escape', pos);
+            if (!/^[0-9a-fA-F]{8}$/.test(hex)) fail("Invalid \\UXXXXXXXX escape", pos);
             out += String.fromCodePoint(parseInt(hex, 16));
             pos += 8;
             break;
           }
-          case '\r':
-          case '\n':
-          case ' ':
-          case '\t':
+          case "\r":
+          case "\n":
+          case " ":
+          case "\t":
             if (!multiline) fail(`Invalid escape '\\${esc}'`, pos - 1);
-            while (pos < len && (src[pos] === ' ' || src[pos] === '\t' || src[pos] === '\r' || src[pos] === '\n')) {
+            while (pos < len && (src[pos] === " " || src[pos] === "\t" || src[pos] === "\r" || src[pos] === "\n")) {
               pos++;
             }
             break;
@@ -136,36 +150,36 @@ export function parseToml(input: string): ParseResult {
         pos++;
       }
     }
-    return fail('Unterminated string', start);
+    return fail("Unterminated string", start);
   };
 
   const parseLiteralString = (multiline: boolean): string => {
     const start = pos;
     if (multiline) {
       pos += 3;
-      if (src[pos] === '\r') pos++;
-      if (src[pos] === '\n') pos++;
+      if (src[pos] === "\r") pos++;
+      if (src[pos] === "\n") pos++;
       const end = src.indexOf("'''", pos);
-      if (end === -1) fail('Unterminated multiline literal string', start);
+      if (end === -1) fail("Unterminated multiline literal string", start);
       const out = src.slice(pos, end);
       pos = end + 3;
       return out;
     } else {
       pos += 1;
-      let out = '';
+      let out = "";
       while (pos < len) {
         const ch = src[pos];
         if (ch === "'") {
           pos++;
           return out;
         }
-        if (ch === '\n' || ch === '\r') {
-          fail('Unterminated literal string', start);
+        if (ch === "\n" || ch === "\r") {
+          fail("Unterminated literal string", start);
         }
         out += ch;
         pos++;
       }
-      return fail('Unterminated literal string', start);
+      return fail("Unterminated literal string", start);
     }
   };
 
@@ -176,7 +190,7 @@ export function parseToml(input: string): ParseResult {
     const start = pos;
     while (pos < len && /[A-Za-z0-9_-]/.test(src[pos])) pos++;
     if (pos === start) {
-      fail('Expected valid TOML key', pos);
+      fail("Expected valid TOML key", pos);
     }
     return src.slice(start, pos);
   };
@@ -185,7 +199,7 @@ export function parseToml(input: string): ParseResult {
     const parts: string[] = [parseKeySegment()];
     while (true) {
       skipSpaces();
-      if (src[pos] === '.') {
+      if (src[pos] === ".") {
         pos++;
         parts.push(parseKeySegment());
       } else {
@@ -197,29 +211,29 @@ export function parseToml(input: string): ParseResult {
 
   const parseValue = (): unknown => {
     skipSpaces();
-    if (pos >= len) fail('Expected TOML value', pos);
+    if (pos >= len) fail("Expected TOML value", pos);
 
     if (src.startsWith('"""', pos)) return parseBasicString(true);
     if (src[pos] === '"') return parseBasicString(false);
     if (src.startsWith("'''", pos)) return parseLiteralString(true);
     if (src[pos] === "'") return parseLiteralString(false);
 
-    if (src[pos] === '[') {
+    if (src[pos] === "[") {
       const start = pos;
       pos++;
       const arr: unknown[] = [];
       while (true) {
         skipWsAndComments();
-        if (pos >= len) fail('Unterminated array', start);
-        if (src[pos] === ']') {
+        if (pos >= len) fail("Unterminated array", start);
+        if (src[pos] === "]") {
           pos++;
           return arr;
         }
         arr.push(parseValue());
         skipWsAndComments();
-        if (src[pos] === ',') {
+        if (src[pos] === ",") {
           pos++;
-        } else if (src[pos] === ']') {
+        } else if (src[pos] === "]") {
           pos++;
           return arr;
         } else {
@@ -228,27 +242,27 @@ export function parseToml(input: string): ParseResult {
       }
     }
 
-    if (src[pos] === '{') {
+    if (src[pos] === "{") {
       const start = pos;
       pos++;
       const tbl: Record<string, unknown> = {};
       while (true) {
         skipSpaces();
-        if (pos >= len) fail('Unterminated inline table', start);
-        if (src[pos] === '}') {
+        if (pos >= len) fail("Unterminated inline table", start);
+        if (src[pos] === "}") {
           pos++;
           return tbl;
         }
         const keyPath = parseKeyPath();
         skipSpaces();
-        if (src[pos] !== '=') fail("Expected '=' in inline table", pos);
+        if (src[pos] !== "=") fail("Expected '=' in inline table", pos);
         pos++;
         const val = parseValue();
         assignPath(tbl, keyPath, val, start);
         skipSpaces();
-        if (src[pos] === ',') {
+        if (src[pos] === ",") {
           pos++;
-        } else if (src[pos] === '}') {
+        } else if (src[pos] === "}") {
           pos++;
           return tbl;
         } else {
@@ -263,13 +277,13 @@ export function parseToml(input: string): ParseResult {
       pos++;
     }
     const raw = src.slice(start, pos);
-    if (!raw) fail('Expected value', start);
+    if (!raw) fail("Expected value", start);
 
-    if (raw === 'true') return true;
-    if (raw === 'false') return false;
-    if (raw === 'inf' || raw === '+inf') return Infinity;
-    if (raw === '-inf') return -Infinity;
-    if (raw === 'nan' || raw === '+nan' || raw === '-nan') return NaN;
+    if (raw === "true") return true;
+    if (raw === "false") return false;
+    if (raw === "inf" || raw === "+inf") return Infinity;
+    if (raw === "-inf") return -Infinity;
+    if (raw === "nan" || raw === "+nan" || raw === "-nan") return NaN;
 
     // ISO 8601 Date / DateTime / Time
     if (
@@ -281,17 +295,17 @@ export function parseToml(input: string): ParseResult {
 
     // Hex / Oct / Bin integers
     if (/^0x[0-9a-fA-F_]+$/.test(raw)) {
-      return parseInt(raw.replace(/_/g, ''), 16);
+      return parseInt(raw.replace(/_/g, ""), 16);
     }
     if (/^0o[0-7_]+$/.test(raw)) {
-      return parseInt(raw.slice(2).replace(/_/g, ''), 8);
+      return parseInt(raw.slice(2).replace(/_/g, ""), 8);
     }
     if (/^0b[01_]+$/.test(raw)) {
-      return parseInt(raw.slice(2).replace(/_/g, ''), 2);
+      return parseInt(raw.slice(2).replace(/_/g, ""), 2);
     }
 
     // Decimal int / float
-    const noUnderscore = raw.replace(/_/g, '');
+    const noUnderscore = raw.replace(/_/g, "");
     if (/^[+-]?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(noUnderscore) && !/^_|_$|__/.test(raw)) {
       const n = Number(noUnderscore);
       if (Number.isFinite(n)) return n;
@@ -300,12 +314,7 @@ export function parseToml(input: string): ParseResult {
     return fail(`Invalid TOML value "${raw}"`, start);
   };
 
-  const assignPath = (
-    target: Record<string, unknown>,
-    path: string[],
-    value: unknown,
-    offset: number
-  ) => {
+  const assignPath = (target: Record<string, unknown>, path: string[], value: unknown, offset: number) => {
     let curr: Record<string, unknown> = target;
     for (let i = 0; i < path.length - 1; i++) {
       const seg = path[i];
@@ -327,7 +336,7 @@ export function parseToml(input: string): ParseResult {
     }
     const leaf = path[path.length - 1];
     if (Object.prototype.hasOwnProperty.call(curr, leaf)) {
-      fail(`Duplicate key "${path.join('.')}"`, offset);
+      fail(`Duplicate key "${path.join(".")}"`, offset);
     }
     curr[leaf] = value;
   };
@@ -341,17 +350,17 @@ export function parseToml(input: string): ParseResult {
       skipWsAndComments();
       if (pos >= len) break;
 
-      if (src[pos] === '[') {
+      if (src[pos] === "[") {
         const headerStart = pos;
-        const isArrayTable = src.startsWith('[[', pos);
+        const isArrayTable = src.startsWith("[[", pos);
         pos += isArrayTable ? 2 : 1;
         const path = parseKeyPath();
         skipSpaces();
         if (isArrayTable) {
-          if (!src.startsWith(']]', pos)) fail("Expected ']]' to close array of tables", pos);
+          if (!src.startsWith("]]", pos)) fail("Expected ']]' to close array of tables", pos);
           pos += 2;
         } else {
-          if (src[pos] !== ']') fail("Expected ']' to close table header", pos);
+          if (src[pos] !== "]") fail("Expected ']' to close table header", pos);
           pos += 1;
         }
         expectLineEnd();
@@ -365,7 +374,7 @@ export function parseToml(input: string): ParseResult {
           const next = curr[seg];
           if (Array.isArray(next)) {
             const last = next[next.length - 1];
-            if (!isPlainObject(last)) fail(`Invalid table path "${path.join('.')}"`, headerStart);
+            if (!isPlainObject(last)) fail(`Invalid table path "${path.join(".")}"`, headerStart);
             curr = last;
           } else if (isPlainObject(next)) {
             curr = next;
@@ -375,7 +384,7 @@ export function parseToml(input: string): ParseResult {
         }
 
         const leaf = path[path.length - 1];
-        const fullKey = path.join('.');
+        const fullKey = path.join(".");
         if (isArrayTable) {
           if (!Object.prototype.hasOwnProperty.call(curr, leaf)) {
             curr[leaf] = [];
@@ -405,8 +414,8 @@ export function parseToml(input: string): ParseResult {
         const keyStart = pos;
         const keyPath = parseKeyPath();
         skipSpaces();
-        if (src[pos] !== '=') {
-          fail(`Expected '=' after key "${keyPath.join('.')}"`, pos);
+        if (src[pos] !== "=") {
+          fail(`Expected '=' after key "${keyPath.join(".")}"`, pos);
         }
         pos++;
         const val = parseValue();
@@ -433,23 +442,19 @@ function formatTomlScalar(val: unknown, state: { omittedNulls: number }): string
     state.omittedNulls++;
     return undefined;
   }
-  if (typeof val === 'boolean') return val ? 'true' : 'false';
-  if (typeof val === 'number') {
-    if (Number.isNaN(val)) return 'nan';
-    if (val === Infinity) return 'inf';
-    if (val === -Infinity) return '-inf';
+  if (typeof val === "boolean") return val ? "true" : "false";
+  if (typeof val === "number") {
+    if (Number.isNaN(val)) return "nan";
+    if (val === Infinity) return "inf";
+    if (val === -Infinity) return "-inf";
     return String(val);
   }
   if (val instanceof Date) return val.toISOString();
-  if (typeof val === 'string') return JSON.stringify(val);
+  if (typeof val === "string") return JSON.stringify(val);
   return JSON.stringify(String(val));
 }
 
-function formatTomlValue(
-  val: unknown,
-  minify: boolean,
-  state: { omittedNulls: number }
-): string | undefined {
+function formatTomlValue(val: unknown, minify: boolean, state: { omittedNulls: number }): string | undefined {
   if (val === null || val === undefined) {
     state.omittedNulls++;
     return undefined;
@@ -460,17 +465,17 @@ function formatTomlValue(
       const formatted = formatTomlValue(item, minify, state);
       if (formatted !== undefined) items.push(formatted);
     }
-    return minify ? `[${items.join(',')}]` : `[${items.join(', ')}]`;
+    return minify ? `[${items.join(",")}]` : `[${items.join(", ")}]`;
   }
   if (isPlainObject(val)) {
     const parts: string[] = [];
     for (const [k, v] of Object.entries(val)) {
       const formatted = formatTomlValue(v, minify, state);
       if (formatted !== undefined) {
-        parts.push(`${formatTomlKey(k)}${minify ? '=' : ' = '}${formatted}`);
+        parts.push(`${formatTomlKey(k)}${minify ? "=" : " = "}${formatted}`);
       }
     }
-    return minify ? `{${parts.join(',')}}` : `{ ${parts.join(', ')} }`;
+    return minify ? `{${parts.join(",")}}` : `{ ${parts.join(", ")} }`;
   }
   return formatTomlScalar(val, state);
 }
@@ -480,9 +485,9 @@ function writeTomlTable(
   prefix: string[],
   lines: string[],
   minify: boolean,
-  state: { omittedNulls: number }
+  state: { omittedNulls: number },
 ) {
-  const eq = minify ? '=' : ' = ';
+  const eq = minify ? "=" : " = ";
   const scalarEntries: [string, unknown][] = [];
   const tableEntries: [string, Record<string, unknown>][] = [];
   const arrayTableEntries: [string, Record<string, unknown>[]][] = [];
@@ -509,24 +514,24 @@ function writeTomlTable(
   }
 
   for (const [k, tbl] of tableEntries) {
-    if (!minify && lines.length > 0) lines.push('');
+    if (!minify && lines.length > 0) lines.push("");
     const nextPath = [...prefix, formatTomlKey(k)];
-    lines.push(`[${nextPath.join('.')}]`);
+    lines.push(`[${nextPath.join(".")}]`);
     writeTomlTable(tbl, nextPath, lines, minify, state);
   }
 
   for (const [k, arr] of arrayTableEntries) {
     const nextPath = [...prefix, formatTomlKey(k)];
     for (const item of arr) {
-      if (!minify && lines.length > 0) lines.push('');
-      lines.push(`[[${nextPath.join('.')}]]`);
+      if (!minify && lines.length > 0) lines.push("");
+      lines.push(`[[${nextPath.join(".")}]]`);
       writeTomlTable(item, nextPath, lines, minify, state);
     }
   }
 }
 
 export function stringifyToml(data: unknown, options: StringifyOptions): StringifyResult {
-  const minify = options.mode === 'minify';
+  const minify = options.mode === "minify";
   const warnings: string[] = [];
   const state = { omittedNulls: 0 };
 
@@ -549,7 +554,7 @@ export function stringifyToml(data: unknown, options: StringifyOptions): Stringi
   }
 
   return {
-    output: lines.join('\n'),
+    output: lines.join("\n"),
     warnings,
   };
 }

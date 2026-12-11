@@ -1,31 +1,31 @@
-import { translations, type Locale } from './translations';
+import { translations, type Locale } from "./translations";
 
-const STORAGE_KEY = 'pwautil:locale';
+const STORAGE_KEY = "pwautil:locale";
 
 function detectInitialLocale(): Locale {
-  if (typeof window === 'undefined') return 'en';
+  if (typeof window === "undefined") return "en";
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved === 'zh-CN' || saved === 'en') return saved;
+    if (saved === "zh-CN" || saved === "en") return saved;
   } catch {
     // ignore storage errors
   }
-  const browserLang = (navigator.language || 'en').toLowerCase();
-  return browserLang.startsWith('zh') ? 'zh-CN' : 'en';
+  const browserLang = (navigator.language || "en").toLowerCase();
+  return browserLang.startsWith("zh") ? "zh-CN" : "en";
 }
 
 class I18nStore {
   locale = $state<Locale>(detectInitialLocale());
 
   constructor() {
-    if (typeof document !== 'undefined') {
+    if (typeof document !== "undefined") {
       document.documentElement.lang = this.locale;
     }
   }
 
   setLocale(next: Locale) {
     this.locale = next;
-    if (typeof document !== 'undefined') {
+    if (typeof document !== "undefined") {
       document.documentElement.lang = next;
     }
     try {

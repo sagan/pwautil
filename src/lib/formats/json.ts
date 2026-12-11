@@ -1,9 +1,9 @@
-import { getLineColFromOffset, type ParseResult, type StringifyOptions, type StringifyResult } from './types';
+import { getLineColFromOffset, type ParseResult, type StringifyOptions, type StringifyResult } from "./types";
 
 export function parseJson(input: string): ParseResult {
   const trimmed = input.trim();
   if (!trimmed) {
-    return { ok: false, error: 'Empty JSON input' };
+    return { ok: false, error: "Empty JSON input" };
   }
   try {
     const data = JSON.parse(trimmed);
@@ -30,12 +30,7 @@ export function parseJson(input: string): ParseResult {
 }
 
 export function stringifyJson(data: unknown, options: StringifyOptions): StringifyResult {
-  const space =
-    options.mode === 'minify'
-      ? undefined
-      : options.indent === 'tab'
-        ? '\t'
-        : Number(options.indent) || 2;
-  const output = JSON.stringify(data, null, space) ?? 'null';
+  const space = options.mode === "minify" ? undefined : options.indent === "tab" ? "\t" : Number(options.indent) || 2;
+  const output = JSON.stringify(data, null, space) ?? "null";
   return { output, warnings: [] };
 }

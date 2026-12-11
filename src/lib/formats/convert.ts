@@ -1,7 +1,7 @@
-import { parseCsv, stringifyCsv } from './csv';
-import { detectFormat } from './detect';
-import { parseJson, stringifyJson } from './json';
-import { parseToml, stringifyToml } from './toml';
+import { parseCsv, stringifyCsv } from "./csv";
+import { detectFormat } from "./detect";
+import { parseJson, stringifyJson } from "./json";
+import { parseToml, stringifyToml } from "./toml";
 import {
   sortObjectDeep,
   type DataFormat,
@@ -9,41 +9,37 @@ import {
   type ParseResult,
   type StringifyOptions,
   type StringifyResult,
-} from './types';
-import { parseXml, stringifyXml } from './xml';
-import { parseYaml, stringifyYaml } from './yaml';
+} from "./types";
+import { parseXml, stringifyXml } from "./xml";
+import { parseYaml, stringifyYaml } from "./yaml";
 
 export function parseByFormat(input: string, format: DataFormat): ParseResult {
   switch (format) {
-    case 'json':
+    case "json":
       return parseJson(input);
-    case 'yaml':
+    case "yaml":
       return parseYaml(input);
-    case 'toml':
+    case "toml":
       return parseToml(input);
-    case 'xml':
+    case "xml":
       return parseXml(input);
-    case 'csv':
+    case "csv":
       return parseCsv(input);
   }
 }
 
-export function stringifyByFormat(
-  data: unknown,
-  format: DataFormat,
-  options: StringifyOptions
-): StringifyResult {
+export function stringifyByFormat(data: unknown, format: DataFormat, options: StringifyOptions): StringifyResult {
   const prepared = options.sortKeys ? sortObjectDeep(data) : data;
   switch (format) {
-    case 'json':
+    case "json":
       return stringifyJson(prepared, options);
-    case 'yaml':
+    case "yaml":
       return stringifyYaml(prepared, options);
-    case 'toml':
+    case "toml":
       return stringifyToml(prepared, options);
-    case 'xml':
+    case "xml":
       return stringifyXml(prepared, options);
-    case 'csv':
+    case "csv":
       return stringifyCsv(prepared, options);
   }
 }
@@ -69,7 +65,7 @@ export function analyzeData(val: unknown, depth = 0): DataStats {
       rows: depth === 0 ? val.length : undefined,
     };
   }
-  if (val !== null && typeof val === 'object' && !(val instanceof Date)) {
+  if (val !== null && typeof val === "object" && !(val instanceof Date)) {
     const entries = Object.entries(val as Record<string, unknown>);
     let keys = entries.length;
     let maxDepth = depth + 1;
@@ -100,7 +96,7 @@ export function convertData(
   input: string,
   inputFormat: InputFormatOption,
   targetFormat: DataFormat,
-  options: StringifyOptions
+  options: StringifyOptions,
 ): ConvertPipelineResult {
   if (!input.trim()) {
     return {
@@ -108,15 +104,15 @@ export function convertData(
       effectiveInputFormat: null,
       targetFormat,
       parsedData: undefined,
-      output: '',
-      error: '',
+      output: "",
+      error: "",
       warnings: [],
       stats: null,
     };
   }
 
-  const detected = inputFormat === 'auto' ? detectFormat(input) : null;
-  const effectiveInputFormat = inputFormat === 'auto' ? (detected ?? 'json') : inputFormat;
+  const detected = inputFormat === "auto" ? detectFormat(input) : null;
+  const effectiveInputFormat = inputFormat === "auto" ? (detected ?? "json") : inputFormat;
 
   const parsed = parseByFormat(input, effectiveInputFormat);
   if (!parsed.ok) {
@@ -125,8 +121,8 @@ export function convertData(
       effectiveInputFormat,
       targetFormat,
       parsedData: undefined,
-      output: '',
-      error: parsed.error || 'Syntax error',
+      output: "",
+      error: parsed.error || "Syntax error",
       errorLine: parsed.line,
       errorColumn: parsed.column,
       warnings: parsed.warnings ?? [],
@@ -145,7 +141,7 @@ export function convertData(
       targetFormat,
       parsedData: options.sortKeys ? sortObjectDeep(parsed.data) : parsed.data,
       output: serialized.output,
-      error: '',
+      error: "",
       warnings,
       stats,
     };
@@ -155,7 +151,7 @@ export function convertData(
       effectiveInputFormat,
       targetFormat,
       parsedData: undefined,
-      output: '',
+      output: "",
       error: e instanceof Error ? e.message : String(e),
       warnings: parsed.warnings ?? [],
       stats: null,

@@ -4,20 +4,21 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#2563eb" />
-    <meta name="description" content="PWAUtil - Fast, privacy-first, 100% client-side online toolbox with full offline PWA support." />
+    <meta
+      name="description"
+      content="PWAUtil - Fast, privacy-first, 100% client-side online toolbox with full offline PWA support."
+    />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>PWAUtil</title>
     <script>
       // Prevent flash of wrong theme before hydration
       (function () {
         try {
-          var saved = localStorage.getItem('pwautil:theme');
+          var saved = localStorage.getItem("pwautil:theme");
           var dark =
-            saved === 'dark' ||
-            (!saved || saved === 'system'
-              ? window.matchMedia('(prefers-color-scheme: dark)').matches
-              : false);
-          if (dark) document.documentElement.setAttribute('data-theme', 'dark');
+            saved === "dark" ||
+            (!saved || saved === "system" ? window.matchMedia("(prefers-color-scheme: dark)").matches : false);
+          if (dark) document.documentElement.setAttribute("data-theme", "dark");
         } catch (e) {}
       })();
     </script>

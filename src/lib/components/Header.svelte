@@ -1,12 +1,12 @@
 <script lang="ts">
-  import Icon from './Icon.svelte';
-  import { i18n, t } from '../i18n/i18n.svelte';
-  import { LOCALES } from '../i18n/translations';
-  import { themeStore } from '../theme/theme.svelte';
-  import { pwaStore } from '../pwa/pwa.svelte';
-  import { CATEGORIES, TOOLS, getToolsByCategory, getToolById } from '../tools/registry';
-  import { router } from '../router/router.svelte';
-  import { historyStore } from '../storage/history.svelte';
+  import Icon from "./Icon.svelte";
+  import { i18n, t } from "../i18n/i18n.svelte";
+  import { LOCALES } from "../i18n/translations";
+  import { themeStore, type ThemeMode } from "../theme/theme.svelte";
+  import { pwaStore } from "../pwa/pwa.svelte";
+  import { CATEGORIES, TOOLS, getToolsByCategory, getToolById } from "../tools/registry";
+  import { router } from "../router/router.svelte";
+  import { historyStore } from "../storage/history.svelte";
 
   interface Props {
     onToggleMenu: () => void;
@@ -16,15 +16,23 @@
 
   let openCategoryId = $state<string | null>(null);
   let closeTimer: ReturnType<typeof setTimeout> | null = null;
-  let searchQuery = $state('');
+  let searchQuery = $state("");
   let searchFocused = $state(false);
   let searchInputEl = $state<HTMLInputElement | null>(null);
   let navEl = $state<HTMLElement | null>(null);
+  let moreMenuOpen = $state(false);
+  let moreMenuEl = $state<HTMLElement | null>(null);
+
+  const THEME_OPTIONS: { mode: ThemeMode; icon: string; shortKey: string; titleKey: string }[] = [
+    { mode: "light", icon: "sun", shortKey: "theme.lightShort", titleKey: "theme.light" },
+    { mode: "dark", icon: "moon", shortKey: "theme.darkShort", titleKey: "theme.dark" },
+    { mode: "system", icon: "monitor", shortKey: "theme.systemShort", titleKey: "theme.system" },
+  ];
 
   let activeToolCategory = $derived.by(() => {
     const r = router.route;
-    if (r.view === 'category') return r.categoryId;
-    if (r.view === 'tool') return getToolById(r.toolId)?.category ?? null;
+    if (r.view === "category") return r.categoryId;
+    if (r.view === "tool") return getToolById(r.toolId)?.category ?? null;
     return null;
   });
 
@@ -75,20 +83,21 @@
   }
 
   function selectTool(toolId: string) {
-    searchQuery = '';
+    searchQuery = "";
     searchFocused = false;
     openCategoryId = null;
     router.navigate(`/tool/${toolId}`);
   }
 
   function handleGlobalKeydown(e: KeyboardEvent) {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       openCategoryId = null;
       searchInputEl?.focus();
     }
-    if (e.key === 'Escape') {
+    if (e.key === "Escape") {
       if (openCategoryId) openCategoryId = null;
+      if (moreMenuOpen) moreMenuOpen = false;
       if (searchFocused) {
         searchFocused = false;
         searchInputEl?.blur();
@@ -97,22 +106,13 @@
   }
 
   function handleWindowClick(e: MouseEvent) {
-    if (!openCategoryId) return;
-    if (navEl && !navEl.contains(e.target as Node)) {
+    const target = e.target as Node;
+    if (openCategoryId && navEl && !navEl.contains(target)) {
       openCategoryId = null;
     }
-  }
-
-  function themeIcon() {
-    if (themeStore.mode === 'light') return 'sun';
-    if (themeStore.mode === 'dark') return 'moon';
-    return 'monitor';
-  }
-
-  function themeTitle() {
-    if (themeStore.mode === 'light') return t('theme.light');
-    if (themeStore.mode === 'dark') return t('theme.dark');
-    return t('theme.system');
+    if (moreMenuOpen && moreMenuEl && !moreMenuEl.contains(target)) {
+      moreMenuOpen = false;
+    }
   }
 </script>
 
@@ -121,21 +121,16 @@
 <header class="topbar">
   <div class="topbar-inner">
     <div class="topbar-left">
-      <button
-        type="button"
-        class="menu-btn btn btn-ghost btn-sm"
-        onclick={onToggleMenu}
-        aria-label={t('nav.menu')}
-      >
+      <button type="button" class="menu-btn btn btn-ghost btn-sm" onclick={onToggleMenu} aria-label={t("nav.menu")}>
         <Icon name="menu" size={20} />
       </button>
 
-      <a href="/" class="brand-link" onclick={(e) => goTo(e, '/')}>
+      <a href="/" class="brand-link" onclick={(e) => goTo(e, "/")}>
         <img src="/favicon.svg" alt="PWAUtil" class="brand-logo" width="26" height="26" />
-        <span class="brand-name">{t('app.name')}</span>
+        <span class="brand-name">{t("app.name")}</span>
       </a>
 
-      <nav class="desktop-nav" bind:this={navEl} aria-label={t('nav.categories')}>
+      <nav class="desktop-nav" bind:this={navEl} aria-label={t("nav.categories")}>
         {#each CATEGORIES as cat}
           {@const tools = getToolsByCategory(cat.id)}
           {@const isOpen = openCategoryId === cat.id}
@@ -157,7 +152,7 @@
             >
               <Icon name={cat.icon} size={15} />
               <span>{t(cat.nameKey)}</span>
-              <Icon name="chevron-down" size={13} class={isOpen ? 'chev rotated' : 'chev'} />
+              <Icon name="chevron-down" size={13} class={isOpen ? "chev rotated" : "chev"} />
             </button>
 
             {#if isOpen}
@@ -169,14 +164,14 @@
                   onclick={(e) => goTo(e, `/category/${cat.id}`)}
                 >
                   <span class="dh-title">{t(cat.nameKey)}</span>
-                  <span class="dh-all">{t('common.toolCount', { count: tools.length })} →</span>
+                  <span class="dh-all">{t("common.toolCount", { count: tools.length })} →</span>
                 </a>
                 <div class="dropdown-list">
                   {#each tools as tool}
                     <a
                       href="/tool/{tool.id}"
                       class="dropdown-item"
-                      class:active={router.route.view === 'tool' && router.route.toolId === tool.id}
+                      class:active={router.route.view === "tool" && router.route.toolId === tool.id}
                       role="menuitem"
                       onclick={(e) => goTo(e, `/tool/${tool.id}`)}
                     >
@@ -202,11 +197,12 @@
           bind:this={searchInputEl}
           type="search"
           class="search-input"
-          placeholder={t('nav.searchShort')}
-          title={t('nav.searchPlaceholder')}
+          placeholder={t("nav.searchShort")}
+          title={t("nav.searchPlaceholder")}
           bind:value={searchQuery}
           onfocus={() => {
             openCategoryId = null;
+            moreMenuOpen = false;
             searchFocused = true;
           }}
           onblur={() => setTimeout(() => (searchFocused = false), 150)}
@@ -214,7 +210,7 @@
         {#if searchFocused && searchQuery.trim()}
           <div class="search-dropdown">
             {#if matchingTools.length === 0}
-              <div class="search-empty">{t('nav.noResults')}</div>
+              <div class="search-empty">{t("nav.noResults")}</div>
             {:else}
               {#each matchingTools as tool}
                 <button
@@ -240,10 +236,10 @@
       <a
         href="/history"
         class="btn btn-sm btn-ghost desktop-only"
-        class:history-active={router.route.view === 'history'}
-        title={t('nav.history')}
-        aria-label={t('nav.history')}
-        onclick={(e) => goTo(e, '/history')}
+        class:history-active={router.route.view === "history"}
+        title={t("nav.history")}
+        aria-label={t("nav.history")}
+        onclick={(e) => goTo(e, "/history")}
       >
         <Icon name="history" size={16} />
         {#if historyStore.entries.length > 0}
@@ -254,37 +250,72 @@
       {#if !pwaStore.isOnline}
         <span class="badge badge-warning hide-sm">
           <Icon name="wifi-off" size={12} />
-          {t('pwa.offline')}
+          {t("pwa.offline")}
         </span>
       {/if}
 
       {#if pwaStore.needRefresh}
         <button type="button" class="btn btn-sm btn-primary" onclick={() => pwaStore.reloadForUpdate()}>
           <Icon name="refresh" size={14} />
-          <span class="hide-sm">{t('pwa.reload')}</span>
+          <span class="hide-sm">{t("pwa.reload")}</span>
         </button>
       {/if}
 
-      <button
-        type="button"
-        class="btn btn-sm btn-ghost"
-        title={themeTitle()}
-        aria-label={themeTitle()}
-        onclick={() => themeStore.cycle()}
-      >
-        <Icon name={themeIcon()} size={16} />
-      </button>
+      <div class="more-menu-wrap" bind:this={moreMenuEl}>
+        <button
+          type="button"
+          class="btn btn-sm btn-ghost more-btn"
+          class:active={moreMenuOpen}
+          title={t("nav.more")}
+          aria-label={t("nav.more")}
+          aria-expanded={moreMenuOpen}
+          aria-haspopup="menu"
+          onclick={() => {
+            openCategoryId = null;
+            searchFocused = false;
+            moreMenuOpen = !moreMenuOpen;
+          }}
+        >
+          <Icon name="more-horizontal" size={18} />
+        </button>
 
-      <div class="lang-switch" role="group" aria-label="Language">
-        {#each LOCALES as loc}
-          <button
-            type="button"
-            class:active={i18n.locale === loc.code}
-            onclick={() => i18n.setLocale(loc.code)}
-          >
-            {loc.shortLabel}
-          </button>
-        {/each}
+        {#if moreMenuOpen}
+          <div class="more-dropdown" role="menu" aria-label={t("nav.more")}>
+            <div class="more-section">
+              <div class="more-label">{t("theme.label")}</div>
+              <div class="segmented-group" role="group" aria-label={t("theme.label")}>
+                {#each THEME_OPTIONS as opt}
+                  <button
+                    type="button"
+                    class:active={themeStore.mode === opt.mode}
+                    title={t(opt.titleKey)}
+                    onclick={() => themeStore.setMode(opt.mode)}
+                  >
+                    <Icon name={opt.icon} size={13} />
+                    <span>{t(opt.shortKey)}</span>
+                  </button>
+                {/each}
+              </div>
+            </div>
+
+            <div class="more-divider"></div>
+
+            <div class="more-section">
+              <div class="more-label">{t("lang.label")}</div>
+              <div class="segmented-group" role="group" aria-label={t("lang.label")}>
+                {#each LOCALES as loc}
+                  <button
+                    type="button"
+                    class:active={i18n.locale === loc.code}
+                    onclick={() => i18n.setLocale(loc.code)}
+                  >
+                    <span>{loc.label}</span>
+                  </button>
+                {/each}
+              </div>
+            </div>
+          </div>
+        {/if}
       </div>
     </div>
   </div>
@@ -292,9 +323,9 @@
 
 <style>
   .topbar {
-    position: sticky;
-    top: 0;
+    position: relative;
     z-index: 35;
+    flex-shrink: 0;
     height: var(--header-height);
     background: color-mix(in srgb, var(--bg-elevated) 90%, transparent);
     backdrop-filter: blur(12px);
@@ -362,7 +393,9 @@
     font-size: 13px;
     font-weight: 500;
     white-space: nowrap;
-    transition: background 0.12s, color 0.12s;
+    transition:
+      background 0.12s,
+      color 0.12s;
   }
 
   .nav-trigger:hover,
@@ -400,7 +433,7 @@
   }
 
   .dropdown-menu::before {
-    content: '';
+    content: "";
     position: absolute;
     top: -10px;
     left: 0;
@@ -618,25 +651,84 @@
     color: var(--text-muted);
   }
 
-  .lang-switch {
+  .more-menu-wrap {
+    position: relative;
     display: inline-flex;
+    align-items: center;
+  }
+
+  .more-btn.active {
+    background: var(--bg-subtle);
+    color: var(--text);
+  }
+
+  .more-dropdown {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    width: 236px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-lg);
+    padding: 10px;
+    z-index: 60;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .more-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .more-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-muted);
+    padding-left: 2px;
+  }
+
+  .more-divider {
+    height: 1px;
+    background: var(--border);
+  }
+
+  .segmented-group {
+    display: flex;
     background: var(--bg-subtle);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     padding: 2px;
+    gap: 2px;
   }
 
-  .lang-switch button {
+  .segmented-group button {
+    flex: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
     border: none;
     background: transparent;
-    padding: 3px 8px;
+    padding: 5px 6px;
     border-radius: 4px;
     font-size: 12px;
     font-weight: 500;
     color: var(--text-secondary);
+    white-space: nowrap;
+    transition:
+      background 0.12s,
+      color 0.12s;
   }
 
-  .lang-switch button.active {
+  .segmented-group button:hover {
+    color: var(--text);
+  }
+
+  .segmented-group button.active {
     background: var(--bg-elevated);
     color: var(--text);
     box-shadow: var(--shadow-sm);
@@ -679,6 +771,14 @@
     }
     .hide-sm {
       display: none;
+    }
+    .search-dropdown {
+      position: fixed;
+      top: calc(var(--header-height) + 4px);
+      left: 12px;
+      right: 12px;
+      width: auto;
+      max-height: calc(100dvh - var(--header-height) - 24px);
     }
   }
 </style>

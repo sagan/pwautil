@@ -1,5 +1,5 @@
 <script lang="ts">
-  import TreeView from './TreeView.svelte';
+  import TreeView from "./TreeView.svelte";
 
   interface Props {
     value: unknown;
@@ -7,7 +7,7 @@
     depth?: number;
   }
 
-  let { value, label = '', depth = 0 }: Props = $props();
+  let { value, label = "", depth = 0 }: Props = $props();
   let expanded = $state(true);
 
   $effect(() => {
@@ -16,7 +16,7 @@
     }
   });
 
-  let isObject = $derived(value !== null && typeof value === 'object' && !(value instanceof Date));
+  let isObject = $derived(value !== null && typeof value === "object" && !(value instanceof Date));
   let isArray = $derived(Array.isArray(value));
   let entries = $derived.by(() => {
     if (!isObject) return [] as [string, unknown][];
@@ -27,17 +27,17 @@
   });
 
   function valueTypeClass(v: unknown): string {
-    if (v === null || v === undefined) return 'tv-null';
-    if (typeof v === 'boolean') return 'tv-bool';
-    if (typeof v === 'number') return 'tv-num';
-    if (typeof v === 'string') return 'tv-str';
-    return '';
+    if (v === null || v === undefined) return "tv-null";
+    if (typeof v === "boolean") return "tv-bool";
+    if (typeof v === "number") return "tv-num";
+    if (typeof v === "string") return "tv-str";
+    return "";
   }
 
   function formatPrimitive(v: unknown): string {
-    if (v === null) return 'null';
-    if (v === undefined) return 'undefined';
-    if (typeof v === 'string') return JSON.stringify(v);
+    if (v === null) return "null";
+    if (v === undefined) return "undefined";
+    if (typeof v === "string") return JSON.stringify(v);
     if (v instanceof Date) return v.toISOString();
     return String(v);
   }
@@ -45,14 +45,9 @@
 
 <div class="tv-node" style:--depth={depth}>
   {#if isObject}
-    <button
-      type="button"
-      class="tv-toggle"
-      onclick={() => (expanded = !expanded)}
-      aria-expanded={expanded}
-    >
-      <span class="tv-caret">{expanded ? '▾' : '▸'}</span>
-      {#if label !== ''}
+    <button type="button" class="tv-toggle" onclick={() => (expanded = !expanded)} aria-expanded={expanded}>
+      <span class="tv-caret">{expanded ? "▾" : "▸"}</span>
+      {#if label !== ""}
         <span class="tv-key">{label}</span><span class="tv-colon">:</span>
       {/if}
       <span class="tv-bracket">
@@ -68,7 +63,7 @@
     {/if}
   {:else}
     <div class="tv-leaf">
-      {#if label !== ''}
+      {#if label !== ""}
         <span class="tv-key">{label}</span><span class="tv-colon">:</span>
       {/if}
       <span class={valueTypeClass(value)}>{formatPrimitive(value)}</span>

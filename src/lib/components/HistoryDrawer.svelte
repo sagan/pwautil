@@ -1,8 +1,8 @@
 <script lang="ts">
-  import Icon from './Icon.svelte';
-  import { historyStore, type HistoryEntry } from '../storage/history.svelte';
-  import { i18n, t } from '../i18n/i18n.svelte';
-  import { formatRelativeTime } from '../utils/clipboard';
+  import Icon from "./Icon.svelte";
+  import { historyStore, type HistoryEntry } from "../storage/history.svelte";
+  import { i18n, t } from "../i18n/i18n.svelte";
+  import { formatRelativeTime } from "../utils/clipboard";
 
   interface Props {
     toolId: string;
@@ -23,21 +23,26 @@
 {#if open}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="drawer-backdrop" onclick={(e) => { if (e.target === e.currentTarget) onclose(); }}>
-    <aside class="drawer" aria-label={t('common.history')}>
+  <div
+    class="drawer-backdrop"
+    onclick={(e) => {
+      if (e.target === e.currentTarget) onclose();
+    }}
+  >
+    <aside class="drawer" aria-label={t("common.history")}>
       <div class="drawer-header">
         <div class="drawer-title">
           <Icon name="history" size={18} />
-          <span>{t('common.history')}</span>
+          <span>{t("common.history")}</span>
           <span class="badge">{entries.length}</span>
         </div>
         <div class="drawer-actions">
           {#if entries.length > 0}
             <button type="button" class="btn btn-sm btn-danger" onclick={handleClearTool}>
-              {t('common.clearAll')}
+              {t("common.clearAll")}
             </button>
           {/if}
-          <button type="button" class="btn btn-sm btn-ghost" onclick={onclose} aria-label={t('nav.close')}>
+          <button type="button" class="btn btn-sm btn-ghost" onclick={onclose} aria-label={t("nav.close")}>
             <Icon name="x" size={16} />
           </button>
         </div>
@@ -47,8 +52,8 @@
         {#if entries.length === 0}
           <div class="empty-state">
             <Icon name="history" size={32} />
-            <p class="empty-title">{t('common.noHistory')}</p>
-            <p class="empty-hint">{t('common.noHistoryHint')}</p>
+            <p class="empty-title">{t("common.noHistory")}</p>
+            <p class="empty-hint">{t("common.noHistoryHint")}</p>
           </div>
         {:else}
           <div class="history-list">
@@ -60,13 +65,13 @@
                 </div>
                 {#if entry.inputPreview}
                   <div class="preview-block">
-                    <span class="preview-tag">{t('common.input')}</span>
+                    <span class="preview-tag">{t("common.input")}</span>
                     <code class="mono preview-text">{entry.inputPreview}</code>
                   </div>
                 {/if}
                 {#if entry.outputPreview}
                   <div class="preview-block">
-                    <span class="preview-tag">{t('common.output')}</span>
+                    <span class="preview-tag">{t("common.output")}</span>
                     <code class="mono preview-text">{entry.outputPreview}</code>
                   </div>
                 {/if}
@@ -79,13 +84,13 @@
                       onclose();
                     }}
                   >
-                    {t('common.restore')}
+                    {t("common.restore")}
                   </button>
                   <button
                     type="button"
                     class="btn btn-sm btn-ghost"
                     onclick={() => historyStore.remove(entry.id)}
-                    aria-label={t('common.delete')}
+                    aria-label={t("common.delete")}
                   >
                     <Icon name="trash" size={14} />
                   </button>

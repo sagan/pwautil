@@ -8,26 +8,26 @@ export interface HistoryEntry {
   params: Record<string, string | number | boolean>;
 }
 
-const DB_NAME = 'pwautil_db';
+const DB_NAME = "pwautil_db";
 const DB_VERSION = 1;
-const STORE_NAME = 'history';
-const LS_HISTORY_KEY = 'pwautil:history_fallback';
-const LS_FAVORITES_KEY = 'pwautil:favorites';
+const STORE_NAME = "history";
+const LS_HISTORY_KEY = "pwautil:history_fallback";
+const LS_FAVORITES_KEY = "pwautil:favorites";
 const MAX_ENTRIES = 300;
 
 function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
-      reject(new Error('IndexedDB unavailable'));
+    if (typeof indexedDB === "undefined") {
+      reject(new Error("IndexedDB unavailable"));
       return;
     }
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
-        const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' });
-        store.createIndex('toolId', 'toolId', { unique: false });
-        store.createIndex('timestamp', 'timestamp', { unique: false });
+        const store = db.createObjectStore(STORE_NAME, { keyPath: "id" });
+        store.createIndex("toolId", "toolId", { unique: false });
+        store.createIndex("timestamp", "timestamp", { unique: false });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -36,8 +36,8 @@ function openDB(): Promise<IDBDatabase> {
 }
 
 function truncate(text: string, max = 280): string {
-  if (!text) return '';
-  return text.length > max ? text.slice(0, max) + '…' : text;
+  if (!text) return "";
+  return text.length > max ? text.slice(0, max) + "…" : text;
 }
 
 class HistoryStore {
@@ -54,7 +54,7 @@ class HistoryStore {
   }
 
   private loadFavorites() {
-    if (typeof localStorage === 'undefined') return;
+    if (typeof localStorage === "undefined") return;
     try {
       const raw = localStorage.getItem(LS_FAVORITES_KEY);
       if (raw) {
@@ -98,7 +98,7 @@ class HistoryStore {
   private loadAllFromIDB(): Promise<void> {
     return new Promise((resolve, reject) => {
       if (!this.db) return resolve();
-      const tx = this.db.transaction(STORE_NAME, 'readonly');
+      const tx = this.db.transaction(STORE_NAME, "readonly");
       const store = tx.objectStore(STORE_NAME);
       const req = store.getAll();
       req.onsuccess = () => {
@@ -143,7 +143,7 @@ class HistoryStore {
       outputPreview: string;
       params: Record<string, string | number | boolean>;
     },
-    delayMs = 1500
+    delayMs = 1500,
   ) {
     const existing = this.saveTimers.get(toolId);
     if (existing) clearTimeout(existing);
@@ -161,7 +161,7 @@ class HistoryStore {
       inputPreview: string;
       outputPreview: string;
       params: Record<string, string | number | boolean>;
-    }
+    },
   ) {
     const inputPreview = truncate(payload.inputPreview, 300);
     const outputPreview = truncate(payload.outputPreview, 300);
@@ -169,18 +169,14 @@ class HistoryStore {
 
     // Deduplicate against the most recent entry for this tool
     const latestForTool = this.entries.find((e) => e.toolId === toolId);
-    if (
-      latestForTool &&
-      latestForTool.inputPreview === inputPreview &&
-      latestForTool.outputPreview === outputPreview
-    ) {
+    if (latestForTool && latestForTool.inputPreview === inputPreview && latestForTool.outputPreview === outputPreview) {
       return;
     }
 
     // Strip oversized values from params before storing
     const cleanParams: Record<string, string | number | boolean> = {};
     for (const [k, v] of Object.entries(payload.params)) {
-      if (typeof v === 'string' && v.length > 16000) {
+      if (typeof v === "string" && v.length > 16000) {
         cleanParams[k] = v.slice(0, 16000);
       } else {
         cleanParams[k] = v;
@@ -205,7 +201,7 @@ class HistoryStore {
     }
 
     try {
-      const tx = this.db.transaction(STORE_NAME, 'readwrite');
+      const tx = this.db.transaction(STORE_NAME, "readwrite");
       tx.objectStore(STORE_NAME).put(entry);
     } catch {
       this.persistFallback();
@@ -240,7 +236,7 @@ class HistoryStore {
       return;
     }
     try {
-      const tx = this.db.transaction(STORE_NAME, 'readwrite');
+      const tx = this.db.transaction(STORE_NAME, "readwrite");
       tx.objectStore(STORE_NAME).delete(id);
     } catch {
       // ignore
@@ -256,7 +252,7 @@ class HistoryStore {
         return;
       }
       try {
-        const tx = this.db.transaction(STORE_NAME, 'readwrite');
+        const tx = this.db.transaction(STORE_NAME, "readwrite");
         const store = tx.objectStore(STORE_NAME);
         for (const id of toRemove) store.delete(id);
       } catch {
@@ -269,7 +265,7 @@ class HistoryStore {
         return;
       }
       try {
-        const tx = this.db.transaction(STORE_NAME, 'readwrite');
+        const tx = this.db.transaction(STORE_NAME, "readwrite");
         tx.objectStore(STORE_NAME).clear();
       } catch {
         // ignore

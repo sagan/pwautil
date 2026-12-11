@@ -1,9 +1,9 @@
 <script lang="ts">
-  import Icon from '../lib/components/Icon.svelte';
-  import ToolCard from '../lib/components/ToolCard.svelte';
-  import { getCategoryById, getToolsByCategory } from '../lib/tools/registry';
-  import { router } from '../lib/router/router.svelte';
-  import { t } from '../lib/i18n/i18n.svelte';
+  import Icon from "../lib/components/Icon.svelte";
+  import ToolCard from "../lib/components/ToolCard.svelte";
+  import { getCategoryById, getToolsByCategory } from "../lib/tools/registry";
+  import { router } from "../lib/router/router.svelte";
+  import { t } from "../lib/i18n/i18n.svelte";
 
   interface Props {
     categoryId: string;
@@ -16,9 +16,9 @@
 
 {#if !category}
   <div class="panel not-found">
-    <h2>{t('common.toolNotFound')}</h2>
-    <button type="button" class="btn btn-primary" onclick={() => router.navigate('/')}>
-      {t('common.backHome')}
+    <h2>{t("common.toolNotFound")}</h2>
+    <button type="button" class="btn btn-primary" onclick={() => router.navigate("/")}>
+      {t("common.backHome")}
     </button>
   </div>
 {:else}
@@ -28,7 +28,7 @@
     </div>
     <div>
       <h1>{t(category.nameKey)}</h1>
-      <p>{t(category.descKey)} · {t('common.toolCount', { count: tools.length })}</p>
+      <p>{t(category.descKey)} · {t("common.toolCount", { count: tools.length })}</p>
     </div>
   </div>
 

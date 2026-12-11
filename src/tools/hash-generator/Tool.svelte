@@ -1,21 +1,21 @@
 <script lang="ts">
-  import CopyButton from '../../lib/components/CopyButton.svelte';
-  import { createToolParams } from '../../lib/router/router.svelte';
-  import { historyStore } from '../../lib/storage/history.svelte';
-  import { t } from '../../lib/i18n/i18n.svelte';
-  import { hmacMd5, md5 } from './md5';
-  import { crc32Int } from './crc32';
+  import CopyButton from "../../lib/components/CopyButton.svelte";
+  import { createToolParams } from "../../lib/router/router.svelte";
+  import { historyStore } from "../../lib/storage/history.svelte";
+  import { t } from "../../lib/i18n/i18n.svelte";
+  import { hmacMd5, md5 } from "./md5";
+  import { crc32Int } from "./crc32";
 
-  const ALGOS = ['CRC32 (Hex)', 'CRC32 (Integer)', 'MD5', 'SHA-1', 'SHA-256', 'SHA-384', 'SHA-512'] as const;
+  const ALGOS = ["CRC32 (Hex)", "CRC32 (Integer)", "MD5", "SHA-1", "SHA-256", "SHA-384", "SHA-512"] as const;
 
   const params = createToolParams({
-    input: '',
-    hmacKey: '',
+    input: "",
+    hmacKey: "",
     uppercase: false,
   });
 
   let hashes = $state<Record<string, string>>({});
-  let error = $state('');
+  let error = $state("");
   let selectedFile = $state<{ name: string; size: number; bytes: Uint8Array<ArrayBuffer> } | null>(null);
   let fileInputEl = $state<HTMLInputElement | null>(null);
 
@@ -35,7 +35,7 @@
         size: file.size,
         bytes: new Uint8Array(buf),
       };
-      error = '';
+      error = "";
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }
@@ -44,7 +44,7 @@
   function clearFile() {
     selectedFile = null;
     if (fileInputEl) {
-      fileInputEl.value = '';
+      fileInputEl.value = "";
     }
   }
 
@@ -55,14 +55,14 @@
 
   function useSample() {
     clearFile();
-    params.state.input = 'Hello, PWAUtil!';
+    params.state.input = "Hello, PWAUtil!";
   }
 
   function bufToHex(buf: ArrayBuffer | Uint8Array, upper: boolean): string {
     const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
-    let hex = '';
+    let hex = "";
     for (let i = 0; i < bytes.length; i++) {
-      hex += bytes[i].toString(16).padStart(2, '0');
+      hex += bytes[i].toString(16).padStart(2, "0");
     }
     return upper ? hex.toUpperCase() : hex;
   }
@@ -83,27 +83,20 @@
         const result: Record<string, string> = {};
 
         const crcVal = crc32Int(data);
-        const crcHex = crcVal.toString(16).padStart(8, '0');
+        const crcHex = crcVal.toString(16).padStart(8, "0");
 
         for (const algo of ALGOS) {
-          if (algo === 'CRC32 (Hex)') {
+          if (algo === "CRC32 (Hex)") {
             result[algo] = upper ? crcHex.toUpperCase() : crcHex;
-          } else if (algo === 'CRC32 (Integer)') {
+          } else if (algo === "CRC32 (Integer)") {
             result[algo] = String(crcVal);
-          } else if (algo === 'MD5') {
-            result[algo] = bufToHex(
-              secretBytes ? hmacMd5(secretBytes, data) : md5(data),
-              upper
-            );
+          } else if (algo === "MD5") {
+            result[algo] = bufToHex(secretBytes ? hmacMd5(secretBytes, data) : md5(data), upper);
           } else if (secretBytes) {
-            const key = await crypto.subtle.importKey(
-              'raw',
-              secretBytes,
-              { name: 'HMAC', hash: algo },
-              false,
-              ['sign']
-            );
-            const sig = await crypto.subtle.sign('HMAC', key, data);
+            const key = await crypto.subtle.importKey("raw", secretBytes, { name: "HMAC", hash: algo }, false, [
+              "sign",
+            ]);
+            const sig = await crypto.subtle.sign("HMAC", key, data);
             result[algo] = bufToHex(sig, upper);
           } else {
             const digest = await crypto.subtle.digest(algo, data);
@@ -113,12 +106,12 @@
 
         if (!cancelled) {
           hashes = result;
-          error = '';
+          error = "";
           if (file || text) {
-            historyStore.recordDebounced('hash-generator', {
-              summary: secret ? 'HMAC (SHA-256)' : 'Hash (SHA-256)',
+            historyStore.recordDebounced("hash-generator", {
+              summary: secret ? "HMAC (SHA-256)" : "Hash (SHA-256)",
               inputPreview: file ? `${file.name} (${formatBytes(file.size)})` : text,
-              outputPreview: result['SHA-256'] ?? '',
+              outputPreview: result["SHA-256"] ?? "",
               params: { ...params.state },
             });
           }
@@ -140,21 +133,21 @@
   <div class="toolbar">
     <label class="checkbox-label">
       <input type="checkbox" bind:checked={params.state.uppercase} />
-      <span>{t('hash.uppercase')}</span>
+      <span>{t("hash.uppercase")}</span>
     </label>
     <div class="toolbar-spacer"></div>
     <button type="button" class="btn btn-sm" onclick={useSample}>
-      {t('common.sample')}
+      {t("common.sample")}
     </button>
     <button type="button" class="btn btn-sm" onclick={clearAll}>
-      {t('common.clear')}
+      {t("common.clear")}
     </button>
   </div>
 
   <div
     class="field-group"
     role="region"
-    aria-label={t('common.input')}
+    aria-label={t("common.input")}
     ondragover={(e) => e.preventDefault()}
     ondrop={(e) => {
       e.preventDefault();
@@ -162,7 +155,7 @@
     }}
   >
     <div class="field-header">
-      <span class="field-label">{selectedFile ? t('hash.fileInput') : t('common.input')}</span>
+      <span class="field-label">{selectedFile ? t("hash.fileInput") : t("common.input")}</span>
       <input
         bind:this={fileInputEl}
         type="file"
@@ -170,7 +163,7 @@
         onchange={(e) => loadFile((e.currentTarget as HTMLInputElement).files?.[0])}
       />
       <button type="button" class="btn btn-sm" onclick={() => fileInputEl?.click()}>
-        {t('hash.selectFile')}
+        {t("hash.selectFile")}
       </button>
     </div>
 
@@ -181,7 +174,7 @@
           <span class="badge">{formatBytes(selectedFile.size)}</span>
         </div>
         <button type="button" class="btn btn-sm" onclick={clearFile}>
-          {t('hash.clearFile')}
+          {t("hash.clearFile")}
         </button>
       </div>
     {:else}
@@ -189,14 +182,13 @@
         class="textarea mono"
         rows="5"
         style="min-height: 120px"
-        placeholder={t('hash.placeholder')}
-        bind:value={params.state.input}
-      ></textarea>
+        placeholder={t("hash.placeholder")}
+        bind:value={params.state.input}></textarea>
     {/if}
   </div>
 
   <div class="field-group" style="margin-top: 12px">
-    <span class="field-label">{t('hash.hmacKey')}</span>
+    <span class="field-label">{t("hash.hmacKey")}</span>
     <input type="text" class="input mono" bind:value={params.state.hmacKey} placeholder="secret-key" />
   </div>
 
@@ -209,11 +201,11 @@
       <div class="hash-row">
         <div class="hash-head">
           <span class="badge badge-primary">
-            {params.state.hmacKey && !algo.startsWith('CRC32') ? `HMAC-${algo}` : algo}
+            {params.state.hmacKey && !algo.startsWith("CRC32") ? `HMAC-${algo}` : algo}
           </span>
-          <CopyButton text={hashes[algo] ?? ''} />
+          <CopyButton text={hashes[algo] ?? ""} />
         </div>
-        <div class="hash-val mono">{hashes[algo] || '—'}</div>
+        <div class="hash-val mono">{hashes[algo] || "—"}</div>
       </div>
     {/each}
   </div>
