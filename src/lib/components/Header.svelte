@@ -18,7 +18,9 @@
   let closeTimer: ReturnType<typeof setTimeout> | null = null;
   let searchQuery = $state("");
   let searchFocused = $state(false);
+  let activeSearchIndex = $state(0);
   let searchInputEl = $state<HTMLInputElement | null>(null);
+  let searchDropdownEl = $state<HTMLElement | null>(null);
   let navEl = $state<HTMLElement | null>(null);
   let moreMenuOpen = $state(false);
   let moreMenuEl = $state<HTMLElement | null>(null);
@@ -49,6 +51,11 @@
         tool.keywords.some((k) => k.toLowerCase().includes(q))
       );
     }).slice(0, 8);
+  });
+
+  $effect(() => {
+    void matchingTools;
+    activeSearchIndex = 0;
   });
 
   function clearCloseTimer() {
@@ -85,8 +92,38 @@
   function selectTool(toolId: string) {
     searchQuery = "";
     searchFocused = false;
+    activeSearchIndex = 0;
     openCategoryId = null;
+    searchInputEl?.blur();
     router.navigate(`/tool/${toolId}`);
+  }
+
+  function scrollActiveSearchResultIntoView() {
+    searchDropdownEl
+      ?.querySelector<HTMLElement>(`[data-search-index="${activeSearchIndex}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  }
+
+  function handleSearchKeydown(e: KeyboardEvent) {
+    if (e.isComposing || !searchFocused || !searchQuery.trim() || matchingTools.length === 0) {
+      return;
+    }
+
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      activeSearchIndex = (activeSearchIndex + 1) % matchingTools.length;
+      scrollActiveSearchResultIntoView();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      activeSearchIndex = (activeSearchIndex - 1 + matchingTools.length) % matchingTools.length;
+      scrollActiveSearchResultIntoView();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const tool = matchingTools[activeSearchIndex];
+      if (tool) {
+        selectTool(tool.id);
+      }
+    }
   }
 
   function handleGlobalKeydown(e: KeyboardEvent) {
@@ -197,25 +234,40 @@
           bind:this={searchInputEl}
           type="search"
           class="search-input"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={searchFocused && Boolean(searchQuery.trim())}
+          aria-controls="header-search-results"
+          aria-activedescendant={searchFocused && matchingTools.length > 0 && matchingTools[activeSearchIndex]
+            ? `header-search-option-${matchingTools[activeSearchIndex].id}`
+            : undefined}
           placeholder={t("nav.searchShort")}
           title={t("nav.searchPlaceholder")}
           bind:value={searchQuery}
+          onkeydown={handleSearchKeydown}
           onfocus={() => {
             openCategoryId = null;
             moreMenuOpen = false;
             searchFocused = true;
+            activeSearchIndex = 0;
           }}
           onblur={() => setTimeout(() => (searchFocused = false), 150)}
         />
         {#if searchFocused && searchQuery.trim()}
-          <div class="search-dropdown">
+          <div class="search-dropdown" id="header-search-results" role="listbox" bind:this={searchDropdownEl}>
             {#if matchingTools.length === 0}
               <div class="search-empty">{t("nav.noResults")}</div>
             {:else}
-              {#each matchingTools as tool}
+              {#each matchingTools as tool, idx}
                 <button
                   type="button"
+                  id="header-search-option-{tool.id}"
+                  role="option"
+                  aria-selected={idx === activeSearchIndex}
+                  data-search-index={idx}
                   class="search-result"
+                  class:active={idx === activeSearchIndex}
+                  onmouseenter={() => (activeSearchIndex = idx)}
                   onmousedown={(e) => {
                     e.preventDefault();
                     selectTool(tool.id);
@@ -602,8 +654,13 @@
     text-align: left;
   }
 
-  .search-result:hover {
-    background: var(--bg-subtle);
+  .search-result:hover,
+  .search-result.active {
+    background: var(--primary-soft);
+  }
+
+  .search-result.active .sr-name {
+    color: var(--primary);
   }
 
   .sr-icon {
