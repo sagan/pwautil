@@ -9,6 +9,116 @@ export interface SpecialCharCategory {
   items: SpecialCharItem[];
 }
 
+// ISO 3166-1 alpha-2 codes (popular regions first, then all remaining territories A-Z)
+const FLAG_REGION_CODES: string[] = [
+  "CN", "HK", "MO", "TW", "JP", "KR", "US", "GB", "FR", "DE", "CA", "AU", "SG",
+  "IT", "ES", "PT", "NL", "BE", "CH", "SE", "NO", "DK", "FI", "IE", "AT", "PL",
+  "RU", "UA", "TR", "GR", "CZ", "HU", "RO", "IN", "TH", "VN", "MY", "ID", "PH",
+  "NZ", "BR", "MX", "AR", "CL", "CO", "PE", "ZA", "EG", "AE", "SA", "IL", "QA",
+  "EU", "UN",
+  "AD", "AF", "AG", "AI", "AL", "AM", "AO", "AQ", "AS", "AW", "AX", "AZ",
+  "BA", "BB", "BD", "BF", "BG", "BH", "BI", "BJ", "BL", "BM", "BN", "BO", "BQ", "BS", "BT", "BV", "BW", "BY", "BZ",
+  "CC", "CD", "CF", "CG", "CI", "CK", "CM", "CR", "CU", "CV", "CW", "CX", "CY",
+  "DJ", "DM", "DO", "DZ",
+  "EC", "EE", "EH", "ER", "ET",
+  "FJ", "FK", "FM", "FO",
+  "GA", "GD", "GE", "GF", "GG", "GH", "GI", "GL", "GM", "GN", "GP", "GQ", "GS", "GT", "GU", "GW", "GY",
+  "HM", "HN", "HR", "HT",
+  "IM", "IO", "IQ", "IR", "IS",
+  "JE", "JM", "JO",
+  "KE", "KG", "KH", "KI", "KM", "KN", "KP", "KW", "KY", "KZ",
+  "LA", "LB", "LC", "LI", "LK", "LR", "LS", "LT", "LU", "LV", "LY",
+  "MA", "MC", "MD", "ME", "MF", "MG", "MH", "MK", "ML", "MM", "MN", "MP", "MQ", "MR", "MS", "MT", "MU", "MV", "MW", "MZ",
+  "NA", "NC", "NE", "NF", "NG", "NI", "NP", "NR", "NU",
+  "OM",
+  "PA", "PF", "PG", "PK", "PM", "PN", "PR", "PS", "PW", "PY",
+  "RE", "RS", "RW",
+  "SB", "SC", "SD", "SH", "SI", "SJ", "SK", "SL", "SM", "SN", "SO", "SR", "SS", "ST", "SV", "SX", "SY", "SZ",
+  "TC", "TD", "TF", "TG", "TJ", "TK", "TL", "TM", "TN", "TO", "TT", "TV", "TZ",
+  "UG", "UM", "UY", "UZ",
+  "VA", "VC", "VE", "VG", "VI", "VU",
+  "WF", "WS",
+  "XK", "YE", "YT", "ZM", "ZW",
+];
+
+const FLAG_EXTRA_ALIASES: Record<string, string> = {
+  CN: "中国 中华人民共和国 China PRC",
+  HK: "香港 Hong Kong",
+  MO: "澳门 Macau Macao",
+  TW: "台湾 Taiwan",
+  JP: "日本 Japan Nippon",
+  KR: "韩国 南韩 South Korea",
+  KP: "朝鲜 北韩 North Korea",
+  US: "美国 USA America United States",
+  GB: "英国 UK Britain England United Kingdom",
+  FR: "法国 France",
+  DE: "德国 Germany Deutschland",
+  CA: "加拿大 Canada",
+  AU: "澳大利亚 澳洲 Australia",
+  NZ: "新西兰 New Zealand",
+  SG: "新加坡 Singapore",
+  IT: "意大利 Italy",
+  ES: "西班牙 Spain",
+  PT: "葡萄牙 Portugal",
+  NL: "荷兰 Netherlands Holland",
+  CH: "瑞士 Switzerland",
+  RU: "俄罗斯 Russia",
+  IN: "印度 India",
+  BR: "巴西 Brazil",
+  ID: "印度尼西亚 印尼 Indonesia",
+  AE: "阿联酋 迪拜 UAE",
+  EU: "欧盟 European Union",
+  UN: "联合国 United Nations",
+};
+
+function codeToFlagEmoji(code: string): string {
+  const upper = code.toUpperCase();
+  return String.fromCodePoint(
+    0x1f1e6 + upper.charCodeAt(0) - 65,
+    0x1f1e6 + upper.charCodeAt(1) - 65
+  );
+}
+
+function buildFlagItems(): SpecialCharItem[] {
+  let zhNames: Intl.DisplayNames | null = null;
+  let enNames: Intl.DisplayNames | null = null;
+  try {
+    if (typeof Intl !== "undefined" && typeof Intl.DisplayNames === "function") {
+      zhNames = new Intl.DisplayNames(["zh-Hans"], { type: "region" });
+      enNames = new Intl.DisplayNames(["en"], { type: "region" });
+    }
+  } catch {
+    // Fallback to aliases & ISO codes
+  }
+
+  const seen = new Set<string>();
+  const items: SpecialCharItem[] = [];
+
+  for (const code of FLAG_REGION_CODES) {
+    if (seen.has(code)) continue;
+    seen.add(code);
+
+    const char = codeToFlagEmoji(code);
+    const parts: string[] = [];
+    const zh = zhNames?.of(code);
+    const en = enNames?.of(code);
+    if (zh && zh !== code) parts.push(zh);
+    if (en && en !== code && en !== zh) parts.push(en);
+    const alias = FLAG_EXTRA_ALIASES[code];
+    if (alias) parts.push(alias);
+    parts.push(code);
+
+    items.push({
+      char,
+      name: parts.join(" "),
+    });
+  }
+
+  return items;
+}
+
+const FLAG_ITEMS = buildFlagItems();
+
 export const SPECIAL_CHAR_CATEGORIES: SpecialCharCategory[] = [
   {
     id: "latin",
@@ -478,5 +588,10 @@ export const SPECIAL_CHAR_CATEGORIES: SpecialCharCategory[] = [
       { char: "☀️", name: "晴天 sun" },
       { char: "🌙", name: "月亮 moon" },
     ],
+  },
+  {
+    id: "flags",
+    labelKey: "textInput.chars.flags",
+    items: FLAG_ITEMS,
   },
 ];
