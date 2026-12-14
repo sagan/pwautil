@@ -32,6 +32,8 @@
     "jimp": "^2.3.0",
     "jspreadsheet-ce": "^5.0.4",
     "jsqr": "^1.4.0",
+    "kuroshiro": "^1.2.1",
+    "kuroshiro-analyzer-kuromoji": "^1.1.0",
     "onnxruntime-web": "^1.31.1",
     "opencc-js": "^1.4.2",
     "pinyin-pro": "^3.29.5",

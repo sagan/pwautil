@@ -23,6 +23,12 @@ import {
   clearHwCache,
   prefetchHwCjkData,
 } from "../../tools/text-input/handwriting-data";
+import {
+  KUROMOJI_DICT_ESTIMATED_BYTES,
+  checkKuromojiDictStatus,
+  clearKuromojiDictCache,
+  prefetchKuromojiDict,
+} from "../../tools/japanese-analyzer/kuromoji-dict";
 
 export interface ResourceProgress {
   loadedBytes: number;
@@ -211,6 +217,15 @@ export async function getAllRuntimeResources(): Promise<RuntimeResourceItem[]> {
       nameKey: "data.res.hwCjk.name",
       descKey: "data.res.hwCjk.desc",
       estimatedBytes: HW_CJK_ESTIMATED_BYTES,
+      requiredForAll: true,
+      source: "cdn",
+    },
+    {
+      id: "kuromoji-dict",
+      toolId: "japanese-analyzer",
+      nameKey: "data.res.kuromojiDict.name",
+      descKey: "data.res.kuromojiDict.desc",
+      estimatedBytes: KUROMOJI_DICT_ESTIMATED_BYTES,
       requiredForAll: true,
       source: "cdn",
     },
@@ -457,13 +472,14 @@ export async function inspectAllResources(): Promise<{
   statuses: Record<string, RuntimeResourceStatus>;
   overview: CacheStorageOverview;
 }> {
-  const [resources, manifest, ffmpegStatus, ocrStatuses, dictStatus, hwStatus, overview] = await Promise.all([
+  const [resources, manifest, ffmpegStatus, ocrStatuses, dictStatus, hwStatus, kuromojiStatus, overview] = await Promise.all([
     getAllRuntimeResources(),
     loadSameOriginManifest(),
     checkFfmpegStatusDirect(),
     checkOcrStatusesDirect(),
     checkDictCacheStatus(),
     checkHwCacheStatus(),
+    checkKuromojiDictStatus(),
     inspectCacheOverview(),
   ]);
 
@@ -479,6 +495,12 @@ export async function inspectAllResources(): Promise<{
     "ime-zh": { cached: dictStatus.zhCached, sizeBytes: dictStatus.zhBytes },
     "ime-ja": { cached: dictStatus.jaCached, sizeBytes: dictStatus.jaBytes },
     "hw-cjk": { cached: hwStatus.cjkCached, sizeBytes: hwStatus.cjkBytes },
+    "kuromoji-dict": {
+      cached: kuromojiStatus.cached,
+      sizeBytes: kuromojiStatus.sizeBytes,
+      cachedFiles: kuromojiStatus.cachedFiles,
+      totalFiles: kuromojiStatus.totalFiles,
+    },
     "archive-wasm": archiveStatus,
     "image-editor-wasm": imageEditorStatus,
     "docx-engine": docxStatus,
@@ -673,6 +695,18 @@ export async function downloadRuntimeResource(
     return;
   }
 
+  if (id === "kuromoji-dict") {
+    await prefetchKuromojiDict((p) => {
+      onProgress?.({
+        loadedBytes: p.loadedBytes,
+        totalBytes: p.totalBytes,
+        percent: p.percent,
+        currentFile: p.currentFile,
+      });
+    }, signal);
+    return;
+  }
+
   const manifest = await loadSameOriginManifest();
 
   if (id === "archive-wasm") {
@@ -734,6 +768,11 @@ export async function deleteRuntimeResource(id: string): Promise<void> {
 
   if (id === "hw-cjk") {
     await clearHwCache();
+    return;
+  }
+
+  if (id === "kuromoji-dict") {
+    await clearKuromojiDictCache();
     return;
   }
 

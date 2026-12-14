@@ -445,6 +445,9 @@
     <path d="M7 8h8" />
     <path d="M7 12h10" />
     <path d="M7 16h6" />
+  {:else if name === "book-open"}
+    <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
+    <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
   {:else}
     <circle cx="12" cy="12" r="9" />
   {/if}

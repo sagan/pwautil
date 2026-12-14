@@ -17,7 +17,7 @@
     type RuntimeResourceStatus,
   } from "../lib/storage/runtime-resources";
 
-  const TOOL_ORDER = ["media-tools", "ocr", "text-input", "archive-tools", "image-editor", "word"] as const;
+  const TOOL_ORDER = ["media-tools", "ocr", "text-input", "japanese-analyzer", "archive-tools", "image-editor", "word"] as const;
 
   let loading = $state(true);
   let resources = $state<RuntimeResourceItem[]>([]);
