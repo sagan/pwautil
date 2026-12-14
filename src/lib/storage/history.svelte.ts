@@ -1,3 +1,11 @@
+import {
+  deleteDocument,
+  deleteDocumentsByTool,
+  getLastOpenedDocId,
+  setLastOpenedDocId,
+  type DocumentToolId,
+} from "./documents";
+
 export interface HistoryEntry {
   id: string;
   toolId: string;
@@ -208,6 +216,54 @@ class HistoryStore {
     }
   }
 
+  /**
+   * Insert or update an existing history entry by its stable ID (e.g. a persisted document ID),
+   * keeping the history list ordered by most recently updated.
+   */
+  async upsert(payload: {
+    id: string;
+    toolId: string;
+    timestamp?: number;
+    summary: string;
+    inputPreview: string;
+    outputPreview: string;
+    params: Record<string, string | number | boolean>;
+  }) {
+    const cleanParams: Record<string, string | number | boolean> = {};
+    for (const [k, v] of Object.entries(payload.params)) {
+      if (typeof v === "string" && v.length > 16000) {
+        cleanParams[k] = v.slice(0, 16000);
+      } else {
+        cleanParams[k] = v;
+      }
+    }
+
+    const entry: HistoryEntry = {
+      id: payload.id,
+      toolId: payload.toolId,
+      timestamp: payload.timestamp ?? Date.now(),
+      summary: truncate(payload.summary, 120),
+      inputPreview: truncate(payload.inputPreview, 300),
+      outputPreview: truncate(payload.outputPreview, 300),
+      params: cleanParams,
+    };
+
+    const rest = this.entries.filter((e) => e.id !== entry.id);
+    this.entries = [entry, ...rest].sort((a, b) => b.timestamp - a.timestamp).slice(0, MAX_ENTRIES);
+
+    if (this.useFallback || !this.db) {
+      this.persistFallback();
+      return;
+    }
+
+    try {
+      const tx = this.db.transaction(STORE_NAME, "readwrite");
+      tx.objectStore(STORE_NAME).put(entry);
+    } catch {
+      this.persistFallback();
+    }
+  }
+
   forTool(toolId: string): HistoryEntry[] {
     return this.entries.filter((e) => e.toolId === toolId);
   }
@@ -230,7 +286,17 @@ class HistoryStore {
   }
 
   async remove(id: string) {
+    const existing = this.entries.find((e) => e.id === id);
     this.entries = this.entries.filter((e) => e.id !== id);
+
+    if (existing && (existing.toolId === "word" || existing.toolId === "excel")) {
+      const docToolId = existing.toolId as DocumentToolId;
+      void deleteDocument(id);
+      if (getLastOpenedDocId(docToolId) === id) {
+        setLastOpenedDocId(docToolId, null);
+      }
+    }
+
     if (this.useFallback || !this.db) {
       this.persistFallback();
       return;
@@ -247,6 +313,10 @@ class HistoryStore {
     if (toolId) {
       const toRemove = this.entries.filter((e) => e.toolId === toolId).map((e) => e.id);
       this.entries = this.entries.filter((e) => e.toolId !== toolId);
+      if (toolId === "word" || toolId === "excel") {
+        void deleteDocumentsByTool(toolId);
+        setLastOpenedDocId(toolId, null);
+      }
       if (this.useFallback || !this.db) {
         this.persistFallback();
         return;
@@ -260,6 +330,9 @@ class HistoryStore {
       }
     } else {
       this.entries = [];
+      void deleteDocumentsByTool();
+      setLastOpenedDocId("word", null);
+      setLastOpenedDocId("excel", null);
       if (this.useFallback || !this.db) {
         this.persistFallback();
         return;

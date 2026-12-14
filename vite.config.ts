@@ -29,6 +29,7 @@ export default defineConfig({
       workbox: {
         // Precache ALL generated JS chunks (including lazy-loaded tools), CSS, HTML, and static assets
         globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2,json}"],
+        globIgnores: ["**/docx-engine*.js"],
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         cleanupOutdatedCaches: true,
         clientsClaim: true,
@@ -36,6 +37,17 @@ export default defineConfig({
         navigateFallback: "/index.html",
         navigateFallbackDenylist: [/^\/api\//],
         runtimeCaching: [
+          {
+            urlPattern: /\/assets\/docx-engine.*\.js$/i,
+            handler: "CacheFirst",
+            options: {
+              cacheName: "docx-engine",
+              expiration: {
+                maxEntries: 4,
+                maxAgeSeconds: 60 * 60 * 24 * 90,
+              },
+            },
+          },
           {
             urlPattern: /\.wasm$/i,
             handler: "CacheFirst",

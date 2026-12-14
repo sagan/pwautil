@@ -7,6 +7,30 @@ export type JssWorksheetOptions = jspreadsheet.WorksheetOptions;
 export type JssWorksheetInstance = jspreadsheet.WorksheetInstance;
 export type JssCellValue = jspreadsheet.CellValue;
 
+export interface SerializedWorksheet {
+  worksheetName: string;
+  data: JssCellValue[][];
+  colWidths: number[];
+  style?: Record<string, string>;
+  mergeCells?: Record<string, [number, number]>;
+  comments?: Record<string, string>;
+  minDimensions: [number, number];
+}
+
+export interface SerializedWorkbook {
+  version: 1;
+  activeSheetIndex: number;
+  sheets: SerializedWorksheet[];
+}
+
+export interface WorkbookPreviewMeta {
+  sheetCount: number;
+  rows: number;
+  cols: number;
+  previewText: string;
+  approxBytes: number;
+}
+
 export const DEFAULT_COLS = 12;
 export const DEFAULT_ROWS = 30;
 export const DEFAULT_COL_WIDTH = 110;
@@ -583,6 +607,252 @@ export function exportWorksheetToCsv(ws: JssWorksheetInstance, baseName: string)
   const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
   const safeBase = stripExtension(baseName.trim() || "Workbook");
   triggerDownload(blob, `${safeBase}.csv`);
+}
+
+function compactGridData(raw: JssCellValue[][]): JssCellValue[][] {
+  let maxRow = -1;
+  for (let r = 0; r < raw.length; r++) {
+    const row = raw[r];
+    if (!Array.isArray(row)) continue;
+    for (let c = 0; c < row.length; c++) {
+      if (!isEmptyCell(row[c])) {
+        maxRow = r;
+        break;
+      }
+    }
+  }
+  if (maxRow < 0) return [];
+  const result: JssCellValue[][] = [];
+  for (let r = 0; r <= maxRow; r++) {
+    const row = Array.isArray(raw[r]) ? raw[r] : [];
+    let lastCol = -1;
+    for (let c = row.length - 1; c >= 0; c--) {
+      if (!isEmptyCell(row[c])) {
+        lastCol = c;
+        break;
+      }
+    }
+    const cleanRow: JssCellValue[] = [];
+    for (let c = 0; c <= lastCol; c++) {
+      cleanRow.push(normalizeCellValue(row[c]));
+    }
+    result.push(cleanRow);
+  }
+  return result;
+}
+
+export function serializeWorkbook(
+  worksheets: JssWorksheetInstance[],
+  activeSheetIndex = 0,
+): SerializedWorkbook {
+  const sheets: SerializedWorksheet[] = worksheets.map((ws, idx) => {
+    const raw = ws.getData(false, false) ?? [];
+    const maxDataCols = raw.reduce((m, r) => Math.max(m, Array.isArray(r) ? r.length : 0), 0);
+    const colCount = Math.max(ws.options?.columns?.length ?? 0, maxDataCols, DEFAULT_COLS);
+    const rowCount = Math.max(raw.length, DEFAULT_ROWS);
+
+    const colWidths: number[] = [];
+    for (let c = 0; c < colCount; c++) {
+      let w: unknown;
+      try {
+        w = ws.getWidth(c);
+      } catch {
+        w = undefined;
+      }
+      const num = typeof w === "number" && w > 0 ? Math.round(w) : DEFAULT_COL_WIDTH;
+      colWidths.push(Math.min(Math.max(num, 40), 500));
+    }
+
+    let style: Record<string, string> | undefined;
+    try {
+      const rawStyle = ws.getStyle();
+      if (rawStyle && typeof rawStyle === "object") {
+        const clean: Record<string, string> = {};
+        let hasAny = false;
+        for (const [k, v] of Object.entries(rawStyle)) {
+          if (typeof v === "string" && v.trim()) {
+            clean[k] = v;
+            hasAny = true;
+          }
+        }
+        if (hasAny) style = clean;
+      }
+    } catch {
+      // ignore
+    }
+
+    let mergeCells: Record<string, [number, number]> | undefined;
+    try {
+      const rawMerge = ws.getMerge() ?? (ws.options?.mergeCells as Record<string, [number, number]> | undefined);
+      if (rawMerge && typeof rawMerge === "object" && !Array.isArray(rawMerge)) {
+        mergeCells = normalizeMergeCells(rawMerge);
+      }
+    } catch {
+      // ignore
+    }
+
+    let comments: Record<string, string> | undefined;
+    try {
+      const rawComments = ws.getComments();
+      if (rawComments && typeof rawComments === "object") {
+        const clean: Record<string, string> = {};
+        let hasAny = false;
+        for (const [k, v] of Object.entries(rawComments)) {
+          if (typeof v === "string" && v.trim()) {
+            clean[k] = v;
+            hasAny = true;
+          }
+        }
+        if (hasAny) comments = clean;
+      }
+    } catch {
+      // ignore
+    }
+
+    return {
+      worksheetName: ws.options?.worksheetName || `Sheet${idx + 1}`,
+      data: compactGridData(raw),
+      colWidths,
+      style,
+      mergeCells,
+      comments,
+      minDimensions: [colCount, rowCount],
+    };
+  });
+
+  const safeIndex = Math.min(Math.max(activeSheetIndex, 0), Math.max(sheets.length - 1, 0));
+  return {
+    version: 1,
+    activeSheetIndex: safeIndex,
+    sheets: sheets.length > 0 ? sheets : serializeWorksheetOptions(createBlankWorksheets()).sheets,
+  };
+}
+
+export function serializeWorksheetOptions(
+  configs: JssWorksheetOptions[],
+  activeSheetIndex = 0,
+): SerializedWorkbook {
+  const sheets: SerializedWorksheet[] = configs.map((cfg, idx) => {
+    const rawData = Array.isArray(cfg.data)
+      ? (cfg.data as JssCellValue[][]).map((r) => (Array.isArray(r) ? r.map(normalizeCellValue) : []))
+      : [];
+    const maxDataCols = rawData.reduce((m, r) => Math.max(m, r.length), 0);
+    const minCols = Array.isArray(cfg.minDimensions) ? Number(cfg.minDimensions[0]) || DEFAULT_COLS : DEFAULT_COLS;
+    const minRows = Array.isArray(cfg.minDimensions) ? Number(cfg.minDimensions[1]) || DEFAULT_ROWS : DEFAULT_ROWS;
+    const colCount = Math.max(cfg.columns?.length ?? 0, maxDataCols, minCols, DEFAULT_COLS);
+    const rowCount = Math.max(rawData.length, minRows, DEFAULT_ROWS);
+
+    const colWidths: number[] = [];
+    for (let c = 0; c < colCount; c++) {
+      const w = cfg.columns?.[c]?.width;
+      const num = typeof w === "number" && w > 0 ? Math.round(w) : DEFAULT_COL_WIDTH;
+      colWidths.push(Math.min(Math.max(num, 40), 500));
+    }
+
+    const style =
+      cfg.style && typeof cfg.style === "object"
+        ? (Object.fromEntries(
+            Object.entries(cfg.style as Record<string, unknown>).filter(
+              ([, v]) => typeof v === "string" && v.trim(),
+            ),
+          ) as Record<string, string>)
+        : undefined;
+
+    const mergeCells = normalizeMergeCells(cfg.mergeCells as Record<string, [number, number]> | undefined);
+    const comments =
+      cfg.comments && typeof cfg.comments === "object" && Object.keys(cfg.comments).length > 0
+        ? (cfg.comments as Record<string, string>)
+        : undefined;
+
+    return {
+      worksheetName: cfg.worksheetName || `Sheet${idx + 1}`,
+      data: compactGridData(rawData),
+      colWidths,
+      style: style && Object.keys(style).length > 0 ? style : undefined,
+      mergeCells,
+      comments,
+      minDimensions: [colCount, rowCount],
+    };
+  });
+
+  return {
+    version: 1,
+    activeSheetIndex: Math.min(Math.max(activeSheetIndex, 0), Math.max(sheets.length - 1, 0)),
+    sheets,
+  };
+}
+
+export function deserializeWorkbook(workbook: SerializedWorkbook): JssWorksheetOptions[] {
+  if (!workbook || !Array.isArray(workbook.sheets) || workbook.sheets.length === 0) {
+    return createBlankWorksheets();
+  }
+  return workbook.sheets.map((sheet, idx) => {
+    const colCount = Math.max(sheet.minDimensions?.[0] ?? DEFAULT_COLS, sheet.colWidths?.length ?? 0, DEFAULT_COLS);
+    const rowCount = Math.max(sheet.minDimensions?.[1] ?? DEFAULT_ROWS, sheet.data?.length ?? 0, DEFAULT_ROWS);
+    const columns: jspreadsheet.Column[] = [];
+    for (let c = 0; c < colCount; c++) {
+      const w = sheet.colWidths?.[c];
+      columns.push({
+        title: columnIndexToLetter(c),
+        width: typeof w === "number" && w > 0 ? w : DEFAULT_COL_WIDTH,
+        type: "text",
+      });
+    }
+    return {
+      worksheetName: sheet.worksheetName || `Sheet${idx + 1}`,
+      data: Array.isArray(sheet.data) ? sheet.data.map((r) => [...r]) : [],
+      columns,
+      style: sheet.style ? { ...sheet.style } : undefined,
+      mergeCells: sheet.mergeCells ? { ...sheet.mergeCells } : undefined,
+      comments: sheet.comments ? { ...sheet.comments } : undefined,
+      minDimensions: [colCount, rowCount],
+      defaultColWidth: DEFAULT_COL_WIDTH,
+      defaultColAlign: "left",
+      columnSorting: true,
+      columnResize: true,
+      rowResize: true,
+      columnDrag: true,
+      rowDrag: true,
+      tableOverflow: true,
+      tableWidth: "100%",
+      tableHeight: "100%",
+    } satisfies JssWorksheetOptions;
+  });
+}
+
+export function buildWorkbookPreview(workbook: SerializedWorkbook): WorkbookPreviewMeta {
+  const first = workbook.sheets[0];
+  const rows = first?.minDimensions?.[1] ?? DEFAULT_ROWS;
+  const cols = first?.minDimensions?.[0] ?? DEFAULT_COLS;
+
+  const samples: string[] = [];
+  if (first?.data) {
+    for (let r = 0; r < first.data.length && samples.length < 8; r++) {
+      const row = first.data[r];
+      if (!Array.isArray(row)) continue;
+      for (let c = 0; c < row.length && samples.length < 8; c++) {
+        const v = row[c];
+        if (!isEmptyCell(v)) {
+          samples.push(String(v).trim());
+        }
+      }
+    }
+  }
+
+  let approxBytes = 0;
+  try {
+    approxBytes = new TextEncoder().encode(JSON.stringify(workbook)).length;
+  } catch {
+    approxBytes = 0;
+  }
+
+  return {
+    sheetCount: workbook.sheets.length,
+    rows,
+    cols,
+    previewText: samples.join(" · "),
+    approxBytes,
+  };
 }
 
 export function getJssDictionary(locale: Locale): Record<string, string> {

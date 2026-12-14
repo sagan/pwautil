@@ -6,17 +6,34 @@
   import "jspreadsheet-ce/dist/jspreadsheet.themes.css";
   import Icon from "../../lib/components/Icon.svelte";
   import { i18n, t } from "../../lib/i18n/i18n.svelte";
+  import { router } from "../../lib/router/router.svelte";
+  import { historyStore } from "../../lib/storage/history.svelte";
   import {
+    formatByteSize,
+    generateDocId,
+    getDocument,
+    getLastOpenedDocId,
+    getLatestDocument,
+    saveDocument,
+    scheduleIdle,
+    setLastOpenedDocId,
+  } from "../../lib/storage/documents";
+  import {
+    buildWorkbookPreview,
     coordsToCellName,
     createBlankWorksheets,
     createSampleWorksheets,
+    deserializeWorkbook,
     exportWorkbookToXlsx,
     exportWorksheetToCsv,
     getJssDictionary,
     parseSpreadsheetFile,
+    serializeWorkbook,
+    serializeWorksheetOptions,
     stripExtension,
     type JssWorksheetInstance,
     type JssWorksheetOptions,
+    type SerializedWorkbook,
   } from "./spreadsheet-io";
 
   interface SelectionBounds {
@@ -26,11 +43,13 @@
     y2: number;
   }
 
+  type AutoSaveState = "idle" | "saving" | "saved" | "error";
+
   let sheetHost: HTMLDivElement | undefined = $state();
   let fileInput: HTMLInputElement | undefined = $state();
 
   let fileName = $state("Workbook");
-  let isModified = $state(false);
+  let saveState = $state<AutoSaveState>("idle");
   let isDragging = $state(false);
   let loadingFile = $state(false);
   let errorMsg = $state("");
@@ -52,6 +71,18 @@
   let selectionAvg = $state(0);
 
   let initialWorksheets: JssWorksheetInstance[] = [];
+  let currentDocId = "";
+  let docCreatedAt = Date.now();
+  let isDirty = false;
+  let isDestroyed = false;
+  let saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let cancelIdleSave: (() => void) | null = null;
+  let saveInFlight = false;
+  let saveQueued = false;
+
+  function defaultBlankName(): string {
+    return i18n.locale === "zh-CN" ? "未命名表格" : "Workbook";
+  }
 
   function flashStatus(msg: string) {
     statusMsg = msg;
@@ -59,6 +90,150 @@
     statusTimer = setTimeout(() => {
       statusMsg = "";
     }, 3000);
+  }
+
+  function clearScheduledSave() {
+    if (saveDebounceTimer) {
+      clearTimeout(saveDebounceTimer);
+      saveDebounceTimer = null;
+    }
+    if (cancelIdleSave) {
+      cancelIdleSave();
+      cancelIdleSave = null;
+    }
+  }
+
+  async function persistSnapshot(
+    docId: string,
+    name: string,
+    createdAt: number,
+    snapshot: SerializedWorkbook,
+  ): Promise<void> {
+    const now = Date.now();
+    const cleanName = stripExtension(name.trim() || defaultBlankName());
+    const meta = buildWorkbookPreview(snapshot);
+
+    await saveDocument<SerializedWorkbook>({
+      id: docId,
+      toolId: "excel",
+      fileName: cleanName,
+      createdAt,
+      updatedAt: now,
+      size: meta.approxBytes,
+      payload: snapshot,
+    });
+
+    const inputPreview = [
+      t("excel.sheetsCount", { count: String(meta.sheetCount) }),
+      t("excel.dimensions", { rows: String(meta.rows), cols: String(meta.cols) }),
+      formatByteSize(meta.approxBytes),
+    ].join(" · ");
+
+    await historyStore.upsert({
+      id: docId,
+      toolId: "excel",
+      timestamp: now,
+      summary: `${cleanName}.xlsx`,
+      inputPreview,
+      outputPreview: meta.previewText,
+      params: { docId },
+    });
+
+    setLastOpenedDocId("excel", docId);
+  }
+
+  async function runAutoSave(): Promise<void> {
+    if (!currentDocId) return;
+    if (saveInFlight) {
+      saveQueued = true;
+      return;
+    }
+
+    const list = getWorksheets();
+    if (!list.length) return;
+
+    saveInFlight = true;
+    const targetDocId = currentDocId;
+    const targetName = fileName;
+    const targetCreatedAt = docCreatedAt;
+    isDirty = false;
+    if (!isDestroyed) saveState = "saving";
+
+    try {
+      const sp = getSpreadsheet();
+      const activeIdx = sp?.getWorksheetActive ? sp.getWorksheetActive() : 0;
+      const snapshot = serializeWorkbook(list, activeIdx);
+      await persistSnapshot(targetDocId, targetName, targetCreatedAt, snapshot);
+      if (!isDestroyed && targetDocId === currentDocId && !isDirty) {
+        saveState = "saved";
+      }
+    } catch (err) {
+      console.warn("Excel auto-save failed:", err);
+      if (!isDestroyed && targetDocId === currentDocId) {
+        saveState = "error";
+      }
+    } finally {
+      saveInFlight = false;
+      if (saveQueued && !isDestroyed) {
+        saveQueued = false;
+        void runAutoSave();
+      }
+    }
+  }
+
+  function scheduleAutoSave(delayMs = 700) {
+    if (!currentDocId || isDestroyed) return;
+    isDirty = true;
+    saveState = "saving";
+    clearScheduledSave();
+    saveDebounceTimer = setTimeout(() => {
+      saveDebounceTimer = null;
+      cancelIdleSave = scheduleIdle(() => {
+        cancelIdleSave = null;
+        void runAutoSave();
+      });
+    }, delayMs);
+  }
+
+  function flushAutoSaveNow() {
+    clearScheduledSave();
+    if (!currentDocId || !isDirty) return;
+    const list = getWorksheets();
+    if (!list.length) return;
+    const targetDocId = currentDocId;
+    const targetName = fileName;
+    const targetCreatedAt = docCreatedAt;
+    const sp = getSpreadsheet();
+    const activeIdx = sp?.getWorksheetActive ? sp.getWorksheetActive() : 0;
+    isDirty = false;
+    const snapshot = serializeWorkbook(list, activeIdx);
+    void persistSnapshot(targetDocId, targetName, targetCreatedAt, snapshot).catch((err) => {
+      console.warn("Excel flush auto-save failed:", err);
+    });
+  }
+
+  function persistNewWorkbookInBackground(
+    docId: string,
+    name: string,
+    createdAt: number,
+    configs: JssWorksheetOptions[],
+  ) {
+    saveState = "saving";
+    scheduleIdle(() => {
+      const snapshot = serializeWorksheetOptions(configs, 0);
+      void persistSnapshot(docId, name, createdAt, snapshot)
+        .then(() => {
+          if (!isDestroyed && currentDocId === docId && !isDirty) {
+            saveState = "saved";
+          }
+        })
+        .catch((err) => {
+          console.warn("Excel initial auto-save failed:", err);
+          if (!isDestroyed && currentDocId === docId) {
+            saveState = "error";
+          }
+        });
+    });
   }
 
   function getSpreadsheet() {
@@ -144,7 +319,20 @@
     initialWorksheets = [];
   }
 
-  function mountWorksheets(worksheetsConfig: JssWorksheetOptions[]) {
+  const MUTATING_EVENTS = new Set([
+    "onrenameworksheet",
+    "onmoverow",
+    "onmovecolumn",
+    "onresizecolumn",
+    "onresizerow",
+    "onmerge",
+    "onchangestyle",
+    "onsort",
+    "oncomments",
+    "onchangemeta",
+  ]);
+
+  function mountWorksheets(worksheetsConfig: JssWorksheetOptions[], activeSheetIndex = 0) {
     if (!sheetHost) return;
     destroySpreadsheet();
 
@@ -164,43 +352,43 @@
         refreshSheetMeta(instance);
       },
       onafterchanges(instance) {
-        isModified = true;
         refreshSelectionInfo(instance, activeBounds.x1, activeBounds.y1, activeBounds.x2, activeBounds.y2);
         refreshSheetMeta(instance);
+        scheduleAutoSave();
       },
       onundo(instance) {
-        isModified = true;
         refreshSelectionInfo(instance, activeBounds.x1, activeBounds.y1, activeBounds.x2, activeBounds.y2);
         refreshSheetMeta(instance);
+        scheduleAutoSave();
       },
       onredo(instance) {
-        isModified = true;
         refreshSelectionInfo(instance, activeBounds.x1, activeBounds.y1, activeBounds.x2, activeBounds.y2);
         refreshSheetMeta(instance);
+        scheduleAutoSave();
       },
       oninsertrow(instance) {
-        isModified = true;
         refreshSheetMeta(instance);
+        scheduleAutoSave();
       },
       ondeleterow(instance) {
-        isModified = true;
         refreshSheetMeta(instance);
+        scheduleAutoSave();
       },
       oninsertcolumn(instance) {
-        isModified = true;
         refreshSheetMeta(instance);
+        scheduleAutoSave();
       },
       ondeletecolumn(instance) {
-        isModified = true;
         refreshSheetMeta(instance);
+        scheduleAutoSave();
       },
       oncreateworksheet() {
-        isModified = true;
         setTimeout(() => refreshSheetMeta(), 0);
+        scheduleAutoSave();
       },
       ondeleteworksheet() {
-        isModified = true;
         setTimeout(() => refreshSheetMeta(), 0);
+        scheduleAutoSave();
       },
       onevent(event) {
         if (event === "onopenworksheet" || event === "onrenameworksheet") {
@@ -212,43 +400,65 @@
             }
           }, 0);
         }
+        if (MUTATING_EVENTS.has(event)) {
+          scheduleAutoSave();
+        }
       },
     });
 
     const first = initialWorksheets[0];
-    if (first) {
-      refreshSheetMeta(first);
-      refreshSelectionInfo(first, 0, 0, 0, 0);
+    if (activeSheetIndex > 0 && activeSheetIndex < initialWorksheets.length && first?.openWorksheet) {
+      try {
+        first.openWorksheet(activeSheetIndex);
+      } catch {
+        // Ignore if openWorksheet fails
+      }
+    }
+
+    const active = initialWorksheets[activeSheetIndex] ?? initialWorksheets[0];
+    if (active) {
+      refreshSheetMeta(active);
+      refreshSelectionInfo(active, 0, 0, 0, 0);
     }
   }
 
-  function handleNewBlank() {
-    if (isModified && !window.confirm(t("excel.confirmReplace"))) return;
+  function createAndPersistWorkbook(name: string, sheets: JssWorksheetOptions[], statusText?: string) {
+    flushAutoSaveNow();
     errorMsg = "";
-    fileName = i18n.locale === "zh-CN" ? "未命名表格" : "Workbook";
-    isModified = false;
-    mountWorksheets(createBlankWorksheets());
-    flashStatus(t("excel.createdBlank"));
+    const docId = generateDocId("excel");
+    const now = Date.now();
+    currentDocId = docId;
+    docCreatedAt = now;
+    isDirty = false;
+    fileName = name;
+    mountWorksheets(sheets, 0);
+    setLastOpenedDocId("excel", docId);
+    router.replaceQuery({ docId });
+    persistNewWorkbookInBackground(docId, name, now, sheets);
+    if (statusText) flashStatus(statusText);
+  }
+
+  function handleNewBlank() {
+    createAndPersistWorkbook(defaultBlankName(), createBlankWorksheets(), t("excel.createdBlank"));
   }
 
   function handleLoadSample() {
-    if (isModified && !window.confirm(t("excel.confirmReplace"))) return;
-    errorMsg = "";
-    fileName = i18n.locale === "zh-CN" ? "示例工作簿" : "SampleWorkbook";
-    isModified = false;
-    mountWorksheets(createSampleWorksheets(i18n.locale));
-    flashStatus(t("excel.loadedSample"));
+    const sampleName = i18n.locale === "zh-CN" ? "示例工作簿" : "SampleWorkbook";
+    createAndPersistWorkbook(sampleName, createSampleWorksheets(i18n.locale), t("excel.loadedSample"));
   }
 
   async function openFile(file: File) {
+    flushAutoSaveNow();
     errorMsg = "";
     loadingFile = true;
     try {
       const sheets = await parseSpreadsheetFile(file);
-      fileName = stripExtension(file.name);
-      isModified = false;
-      mountWorksheets(sheets);
-      flashStatus(t("excel.openedFile", { name: file.name, count: String(sheets.length) }));
+      const name = stripExtension(file.name);
+      createAndPersistWorkbook(
+        name,
+        sheets,
+        t("excel.openedFile", { name: file.name, count: String(sheets.length) }),
+      );
     } catch (err) {
       errorMsg = t("excel.openError", {
         error: err instanceof Error ? err.message : String(err),
@@ -276,13 +486,12 @@
     }
   }
 
-  function handleSaveXlsx() {
+  function handleExportXlsx() {
     errorMsg = "";
     const list = getWorksheets();
     if (!list.length) return;
     try {
       exportWorkbookToXlsx(list, fileName);
-      isModified = false;
       flashStatus(t("excel.savedFile", { name: `${stripExtension(fileName)}.xlsx` }));
     } catch (err) {
       errorMsg = t("excel.saveError", {
@@ -291,7 +500,7 @@
     }
   }
 
-  function handleSaveCsv() {
+  function handleExportCsv() {
     errorMsg = "";
     const ws = getActiveWorksheet();
     if (!ws) return;
@@ -308,9 +517,12 @@
   function commitFormulaBar() {
     const ws = getActiveWorksheet();
     if (!ws) return;
+    const prevVal = ws.getValueFromCoords(activeBounds.x1, activeBounds.y1, false);
+    const prevStr = prevVal === null || prevVal === undefined ? "" : String(prevVal);
+    if (prevStr === formulaValue) return;
     ws.setValueFromCoords(activeBounds.x1, activeBounds.y1, formulaValue);
-    isModified = true;
     refreshSelectionInfo(ws, activeBounds.x1, activeBounds.y1, activeBounds.x2, activeBounds.y2);
+    scheduleAutoSave();
   }
 
   function handleFormulaKeydown(e: KeyboardEvent) {
@@ -370,14 +582,14 @@
     const existing = (ws.options?.mergeCells as Record<string, [number, number]> | undefined)?.[cellName];
     if (existing) {
       ws.removeMerge(cellName);
-      isModified = true;
+      scheduleAutoSave();
       return;
     }
     const colspan = activeBounds.x2 - activeBounds.x1 + 1;
     const rowspan = activeBounds.y2 - activeBounds.y1 + 1;
     if (colspan > 1 || rowspan > 1) {
       ws.setMerge(cellName, colspan, rowspan);
-      isModified = true;
+      scheduleAutoSave();
     }
   }
 
@@ -397,7 +609,21 @@
         ws.setStyle(coordsToCellName(c, r), prop, nextValue);
       }
     }
-    isModified = true;
+    scheduleAutoSave();
+  }
+
+  function handleGlobalKeydown(event: KeyboardEvent) {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+      event.preventDefault();
+      flushAutoSaveNow();
+      flashStatus(t("excel.autoSaved"));
+    }
+  }
+
+  function handleVisibilityChange() {
+    if (document.visibilityState === "hidden") {
+      flushAutoSaveNow();
+    }
   }
 
   function formatStatNumber(n: number): string {
@@ -405,16 +631,84 @@
     return Number(n.toFixed(4)).toLocaleString();
   }
 
+  async function initWorkbook() {
+    loadingFile = true;
+    try {
+      const queryDocId = router.getQueryParams().get("docId");
+      let stored = queryDocId ? await getDocument<SerializedWorkbook>(queryDocId) : null;
+      if (!stored) {
+        const lastId = getLastOpenedDocId("excel");
+        if (lastId) {
+          stored = await getDocument<SerializedWorkbook>(lastId);
+        }
+      }
+      if (!stored) {
+        stored = await getLatestDocument<SerializedWorkbook>("excel");
+      }
+
+      if (isDestroyed) return;
+
+      if (stored && stored.toolId === "excel" && stored.payload) {
+        currentDocId = stored.id;
+        docCreatedAt = stored.createdAt;
+        fileName = stored.fileName || defaultBlankName();
+        isDirty = false;
+        saveState = "saved";
+        const sheets = deserializeWorkbook(stored.payload);
+        mountWorksheets(sheets, stored.payload.activeSheetIndex ?? 0);
+        setLastOpenedDocId("excel", stored.id);
+        router.replaceQuery({ docId: stored.id });
+
+        // Ensure history entry exists if IndexedDB document outlived history metadata
+        if (!historyStore.forTool("excel").some((e) => e.id === stored.id)) {
+          const meta = buildWorkbookPreview(stored.payload);
+          void historyStore.upsert({
+            id: stored.id,
+            toolId: "excel",
+            timestamp: stored.updatedAt,
+            summary: `${fileName}.xlsx`,
+            inputPreview: [
+              t("excel.sheetsCount", { count: String(meta.sheetCount) }),
+              t("excel.dimensions", { rows: String(meta.rows), cols: String(meta.cols) }),
+              formatByteSize(meta.approxBytes),
+            ].join(" · "),
+            outputPreview: meta.previewText,
+            params: { docId: stored.id },
+          });
+        }
+        return;
+      }
+
+      // First visit or empty history: create a blank workbook and persist it
+      createAndPersistWorkbook(defaultBlankName(), createBlankWorksheets());
+    } catch (err) {
+      console.warn("Excel restore failed, falling back to blank workbook:", err);
+      if (!isDestroyed) {
+        createAndPersistWorkbook(defaultBlankName(), createBlankWorksheets());
+      }
+    } finally {
+      if (!isDestroyed) {
+        loadingFile = false;
+      }
+    }
+  }
+
   $effect(() => {
     jspreadsheet.setDictionary(getJssDictionary(i18n.locale));
   });
 
   onMount(() => {
-    fileName = i18n.locale === "zh-CN" ? "未命名表格" : "Workbook";
-    mountWorksheets(createBlankWorksheets());
+    window.addEventListener("keydown", handleGlobalKeydown);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    void initWorkbook();
   });
 
   onDestroy(() => {
+    isDestroyed = true;
+    window.removeEventListener("keydown", handleGlobalKeydown);
+    document.removeEventListener("visibilitychange", handleVisibilityChange);
+    flushAutoSaveNow();
+    clearScheduledSave();
     if (statusTimer) clearTimeout(statusTimer);
     destroySpreadsheet();
   });
@@ -470,22 +764,27 @@
         type="text"
         class="filename-input"
         bind:value={fileName}
+        oninput={() => scheduleAutoSave(500)}
         aria-label={t("excel.fileName")}
         placeholder={t("excel.fileNamePlaceholder")}
       />
-      {#if isModified}
-        <span class="modified-dot" title={t("excel.modified")}></span>
+      {#if saveState === "saving"}
+        <span class="save-dot saving" title={t("excel.autoSaving")}></span>
+      {:else if saveState === "saved"}
+        <span class="save-dot saved" title={t("excel.autoSaved")}></span>
+      {:else if saveState === "error"}
+        <span class="save-dot error" title={t("excel.autoSaveError")}></span>
       {/if}
     </div>
 
     <div class="toolbar-spacer"></div>
 
     <div class="toolbar-group">
-      <button type="button" class="btn btn-sm btn-primary" onclick={handleSaveXlsx}>
-        <Icon name="save" size={14} />
+      <button type="button" class="btn btn-sm btn-primary" onclick={handleExportXlsx}>
+        <Icon name="download" size={14} />
         <span>{t("excel.saveXlsx")}</span>
       </button>
-      <button type="button" class="btn btn-sm" onclick={handleSaveCsv}>
+      <button type="button" class="btn btn-sm" onclick={handleExportCsv}>
         <Icon name="download" size={14} />
         <span>{t("excel.saveCsv")}</span>
       </button>
@@ -617,9 +916,15 @@
       <span class="status-item">{t("excel.dimensions", { rows: String(sheetRows), cols: String(sheetCols) })}</span>
       <span class="status-dot">·</span>
       <span class="status-item">{t("excel.sheetsCount", { count: String(sheetCount) })}</span>
-      {#if isModified}
+      {#if saveState === "saving"}
         <span class="status-dot">·</span>
-        <span class="status-item status-modified">{t("excel.modified")}</span>
+        <span class="status-item status-saving">{t("excel.autoSaving")}</span>
+      {:else if saveState === "saved"}
+        <span class="status-dot">·</span>
+        <span class="status-item status-saved">{t("excel.autoSaved")}</span>
+      {:else if saveState === "error"}
+        <span class="status-dot">·</span>
+        <span class="status-item status-error">{t("excel.autoSaveError")}</span>
       {/if}
     </div>
 
@@ -703,12 +1008,23 @@
     color: var(--text);
   }
 
-  .modified-dot {
+  .save-dot {
     width: 7px;
     height: 7px;
     border-radius: 50%;
-    background: var(--warning);
     flex-shrink: 0;
+  }
+
+  .save-dot.saving {
+    background: var(--warning);
+  }
+
+  .save-dot.saved {
+    background: var(--success);
+  }
+
+  .save-dot.error {
+    background: var(--danger);
   }
 
   .excel-ribbon {
@@ -985,8 +1301,18 @@
     opacity: 0.5;
   }
 
-  .status-modified {
+  .status-saving {
     color: var(--warning);
+    font-weight: 500;
+  }
+
+  .status-saved {
+    color: var(--success);
+    font-weight: 500;
+  }
+
+  .status-error {
+    color: var(--danger);
     font-weight: 500;
   }
 
