@@ -29,6 +29,8 @@ const CORE_WASM_ASSET: AssetSpec = {
   estimatedBytes: 32_130_000,
 };
 
+export const FFMPEG_ESTIMATED_BYTES = CORE_JS_ASSET.estimatedBytes + CORE_WASM_ASSET.estimatedBytes;
+
 export interface EngineDownloadProgress {
   phase: "checking" | "downloading" | "initializing" | "ready";
   loadedBytes: number;
@@ -214,6 +216,71 @@ async function loadAssetBlob(
   }
 
   return { blob, fromCache: false };
+}
+
+export async function prefetchFFmpegCache(
+  onProgress?: (state: EngineDownloadProgress) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  onProgress?.({
+    phase: "checking",
+    loadedBytes: 0,
+    totalBytes: FFMPEG_ESTIMATED_BYTES,
+    percent: 0,
+    fromCache: false,
+  });
+
+  const cache = await openCoreCache();
+
+  let jsLoaded = 0;
+  let jsTotal = CORE_JS_ASSET.estimatedBytes;
+  let wasmLoaded = 0;
+  let wasmTotal = CORE_WASM_ASSET.estimatedBytes;
+
+  const emitDownloadProgress = () => {
+    const loadedBytes = jsLoaded + wasmLoaded;
+    const totalBytes = jsTotal + wasmTotal;
+    const percent = totalBytes > 0 ? Math.min(99, Math.round((loadedBytes / totalBytes) * 100)) : 0;
+    onProgress?.({
+      phase: "downloading",
+      loadedBytes,
+      totalBytes,
+      percent,
+      fromCache: false,
+    });
+  };
+
+  const [jsResult, wasmResult] = await Promise.all([
+    loadAssetBlob(
+      CORE_JS_ASSET,
+      cache,
+      (loaded, total) => {
+        jsLoaded = loaded;
+        jsTotal = total;
+        emitDownloadProgress();
+      },
+      signal,
+    ),
+    loadAssetBlob(
+      CORE_WASM_ASSET,
+      cache,
+      (loaded, total) => {
+        wasmLoaded = loaded;
+        wasmTotal = total;
+        emitDownloadProgress();
+      },
+      signal,
+    ),
+  ]);
+
+  const totalBytes = jsResult.blob.size + wasmResult.blob.size;
+  onProgress?.({
+    phase: "ready",
+    loadedBytes: totalBytes,
+    totalBytes,
+    percent: 100,
+    fromCache: jsResult.fromCache && wasmResult.fromCache,
+  });
 }
 
 export async function loadFFmpeg(

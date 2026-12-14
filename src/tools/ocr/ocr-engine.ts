@@ -309,6 +309,52 @@ async function loadAssetsWithProgress(
   return { buffers, allFromCache };
 }
 
+export async function prefetchOcrRuntime(
+  onProgress?: (progress: OcrDownloadProgress) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const assets = [ORT_WASM_ASSET, SHARED_DET_ASSET];
+  const { buffers, allFromCache } = await loadAssetsWithProgress(assets, onProgress, signal);
+  const totalBytes = Array.from(buffers.values()).reduce((sum, b) => sum + b.byteLength, 0);
+  onProgress?.({
+    phase: "ready",
+    loadedBytes: totalBytes,
+    totalBytes,
+    percent: 100,
+    currentFile: "",
+    fromCache: allFromCache,
+  });
+}
+
+export async function prefetchOcrLanguageOnly(
+  langId: OcrLangId,
+  onProgress?: (progress: OcrDownloadProgress) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const lang = getOcrLanguage(langId);
+  const assets = [lang.recAsset, lang.dictAsset];
+  const { buffers, allFromCache } = await loadAssetsWithProgress(assets, onProgress, signal);
+  const totalBytes = Array.from(buffers.values()).reduce((sum, b) => sum + b.byteLength, 0);
+  onProgress?.({
+    phase: "ready",
+    loadedBytes: totalBytes,
+    totalBytes,
+    percent: 100,
+    currentFile: "",
+    fromCache: allFromCache,
+  });
+}
+
+export async function deleteOcrRuntimeCache(): Promise<void> {
+  await disposeOcrEngine();
+  const cache = await openOcrCache();
+  if (!cache) return;
+  await Promise.all([
+    cache.delete(ORT_WASM_ASSET.cacheKey).catch(() => false),
+    cache.delete(SHARED_DET_ASSET.cacheKey).catch(() => false),
+  ]);
+}
+
 export async function prefetchLanguagePack(
   langId: OcrLangId,
   onProgress?: (progress: OcrDownloadProgress) => void,

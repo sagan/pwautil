@@ -366,6 +366,23 @@
                 {/each}
               </div>
             </div>
+
+            <div class="more-divider"></div>
+
+            <a
+              href="/data"
+              class="more-menu-item"
+              class:active={router.route.view === "data"}
+              role="menuitem"
+              onclick={(e) => {
+                moreMenuOpen = false;
+                goTo(e, "/data");
+              }}
+            >
+              <Icon name="hard-drive" size={15} />
+              <span>{t("nav.dataManagement")}</span>
+              <Icon name="chevron-right" size={14} class="more-item-chev" />
+            </a>
           </div>
         {/if}
       </div>
@@ -751,6 +768,36 @@
   .more-divider {
     height: 1px;
     background: var(--border);
+  }
+
+  .more-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 8px;
+    border-radius: var(--radius-sm);
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    transition:
+      background 0.12s,
+      color 0.12s;
+  }
+
+  .more-menu-item:hover {
+    background: var(--bg-subtle);
+    color: var(--text);
+  }
+
+  .more-menu-item.active {
+    background: var(--primary-soft);
+    color: var(--primary);
+    font-weight: 600;
+  }
+
+  .more-menu-item :global(.more-item-chev) {
+    margin-left: auto;
+    opacity: 0.65;
   }
 
   .segmented-group {

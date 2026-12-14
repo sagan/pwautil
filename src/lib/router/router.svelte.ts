@@ -2,12 +2,14 @@ export type RouteMatch =
   | { view: "home" }
   | { view: "category"; categoryId: string }
   | { view: "tool"; toolId: string }
-  | { view: "history" };
+  | { view: "history" }
+  | { view: "data" };
 
 function parsePath(pathname: string): RouteMatch {
   const clean = pathname.replace(/\/+$/, "") || "/";
   if (clean === "/") return { view: "home" };
   if (clean === "/history") return { view: "history" };
+  if (clean === "/data") return { view: "data" };
 
   const catMatch = clean.match(/^\/category\/([^/]+)$/);
   if (catMatch) return { view: "category", categoryId: decodeURIComponent(catMatch[1]) };

@@ -76,6 +76,9 @@ const JA_SKK_L_ASSET: RemoteAsset = {
   estimatedBytes: 4_700_000,
 };
 
+export const ZH_DICT_ESTIMATED_BYTES = ZH_RIME_8105_ASSET.estimatedBytes + ZH_RIME_BASE_ASSET.estimatedBytes;
+export const JA_DICT_ESTIMATED_BYTES = JA_SKK_L_ASSET.estimatedBytes;
+
 let zhDictMemory: LoadedZhDict | null = null;
 let jaDictMemory: LoadedJaDict | null = null;
 let zhLoadPromise: Promise<LoadedZhDict> | null = null;
@@ -168,7 +171,8 @@ export async function clearDictCache(lang?: DictLang): Promise<void> {
 
 async function fetchAssetBuffer(
   asset: RemoteAsset,
-  onChunk: (loaded: number, total: number, fromCache: boolean) => void
+  onChunk: (loaded: number, total: number, fromCache: boolean) => void,
+  signal?: AbortSignal,
 ): Promise<ArrayBuffer> {
   const cache = await openDictCache();
   if (cache) {
@@ -186,8 +190,11 @@ async function fetchAssetBuffer(
 
   let lastError: unknown = null;
   for (const url of asset.urls) {
+    if (signal?.aborted) {
+      throw new DOMException("Download aborted", "AbortError");
+    }
     try {
-      const response = await fetch(url, { mode: "cors" });
+      const response = await fetch(url, { mode: "cors", signal });
       if (!response.ok) {
         throw new Error(`HTTP ${response.status} from ${url}`);
       }
@@ -225,11 +232,114 @@ async function fetchAssetBuffer(
       await saveToCache(cache, asset.cacheKey, buf);
       return buf;
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        throw err;
+      }
       lastError = err;
     }
   }
 
   throw lastError instanceof Error ? lastError : new Error("Failed to download dictionary asset");
+}
+
+export async function prefetchZhDictionary(
+  onProgress?: (p: DictDownloadProgress) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const estTotal = ZH_DICT_ESTIMATED_BYTES;
+  onProgress?.({ lang: "zh", phase: "checking", loadedBytes: 0, totalBytes: estTotal, percent: 0, fromCache: false });
+
+  let charsLoaded = 0;
+  let baseLoaded = 0;
+  let charsTotal = ZH_RIME_8105_ASSET.estimatedBytes;
+  let baseTotal = ZH_RIME_BASE_ASSET.estimatedBytes;
+  let allCached = true;
+
+  const emit = () => {
+    const loaded = charsLoaded + baseLoaded;
+    const total = Math.max(charsTotal + baseTotal, loaded, 1);
+    onProgress?.({
+      lang: "zh",
+      phase: "downloading",
+      loadedBytes: loaded,
+      totalBytes: total,
+      percent: Math.min(99, Math.round((loaded / total) * 100)),
+      fromCache: allCached,
+    });
+  };
+
+  const [charsBuf, baseBuf] = await Promise.all([
+    fetchAssetBuffer(
+      ZH_RIME_8105_ASSET,
+      (l, t, fromCache) => {
+        charsLoaded = l;
+        charsTotal = t;
+        if (!fromCache) allCached = false;
+        emit();
+      },
+      signal,
+    ),
+    fetchAssetBuffer(
+      ZH_RIME_BASE_ASSET,
+      (l, t, fromCache) => {
+        baseLoaded = l;
+        baseTotal = t;
+        if (!fromCache) allCached = false;
+        emit();
+      },
+      signal,
+    ),
+  ]);
+
+  const totalBytes = charsBuf.byteLength + baseBuf.byteLength;
+  onProgress?.({
+    lang: "zh",
+    phase: "ready",
+    loadedBytes: totalBytes,
+    totalBytes,
+    percent: 100,
+    fromCache: allCached,
+  });
+}
+
+export async function prefetchJaDictionary(
+  onProgress?: (p: DictDownloadProgress) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  onProgress?.({
+    lang: "ja",
+    phase: "checking",
+    loadedBytes: 0,
+    totalBytes: JA_DICT_ESTIMATED_BYTES,
+    percent: 0,
+    fromCache: false,
+  });
+
+  let fromCache = true;
+  const buf = await fetchAssetBuffer(
+    JA_SKK_L_ASSET,
+    (loaded, total, cached) => {
+      fromCache = cached;
+      onProgress?.({
+        lang: "ja",
+        phase: "downloading",
+        loadedBytes: loaded,
+        totalBytes: total,
+        percent: Math.min(99, Math.round((loaded / Math.max(total, 1)) * 100)),
+        fromCache: cached,
+      });
+    },
+    signal,
+  );
+
+  onProgress?.({
+    lang: "ja",
+    phase: "ready",
+    loadedBytes: buf.byteLength,
+    totalBytes: buf.byteLength,
+    percent: 100,
+    fromCache,
+  });
 }
 
 async function saveToCache(cache: Cache | null, key: string, buffer: ArrayBuffer): Promise<void> {

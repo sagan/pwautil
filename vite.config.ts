@@ -81,10 +81,69 @@ function externalizeOrtWasmAsset(): Plugin {
   };
 }
 
+function runtimeAssetsManifest(): Plugin {
+  let outDir = "dist";
+
+  return {
+    name: "runtime-assets-manifest",
+    apply: "build",
+    configResolved(config) {
+      outDir = config.build.outDir;
+    },
+    writeBundle() {
+      const assetsDir = path.resolve(outDir, "assets");
+      const archiveWasm: { url: string; sizeBytes: number }[] = [];
+      const imageEditorWasm: { url: string; sizeBytes: number }[] = [];
+      const docxEngine: { url: string; sizeBytes: number }[] = [];
+
+      if (fs.existsSync(assetsDir)) {
+        for (const entry of fs.readdirSync(assetsDir, { withFileTypes: true })) {
+          if (entry.isFile() && entry.name.endsWith(".wasm")) {
+            const fullPath = path.join(assetsDir, entry.name);
+            const sizeBytes = fs.statSync(fullPath).size;
+            const item = { url: `/assets/${entry.name}`, sizeBytes };
+            if (entry.name.startsWith("7zz-")) {
+              archiveWasm.push(item);
+            } else {
+              imageEditorWasm.push(item);
+            }
+          }
+        }
+
+        const docxRoot = path.join(assetsDir, "docx-engine");
+        if (fs.existsSync(docxRoot)) {
+          const walkDocx = (dir: string) => {
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const fullPath = path.join(dir, entry.name);
+              if (entry.isDirectory()) {
+                walkDocx(fullPath);
+              } else if (entry.isFile() && entry.name.endsWith(".js")) {
+                const rel = path.relative(path.resolve(outDir), fullPath).split(path.sep).join("/");
+                docxEngine.push({ url: `/${rel}`, sizeBytes: fs.statSync(fullPath).size });
+              }
+            }
+          };
+          walkDocx(docxRoot);
+        }
+      }
+
+      archiveWasm.sort((a, b) => a.url.localeCompare(b.url));
+      imageEditorWasm.sort((a, b) => a.url.localeCompare(b.url));
+      docxEngine.sort((a, b) => a.url.localeCompare(b.url));
+
+      fs.writeFileSync(
+        path.resolve(outDir, "runtime-assets.json"),
+        JSON.stringify({ archiveWasm, imageEditorWasm, docxEngine }, null, 2),
+      );
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
     externalizeDocxEngine(),
     externalizeOrtWasmAsset(),
+    runtimeAssetsManifest(),
     svelte(),
     VitePWA({
       registerType: "autoUpdate",

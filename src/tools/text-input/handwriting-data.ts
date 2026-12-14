@@ -45,6 +45,8 @@ const MMAH_ASSET = {
   estimatedBytes: 827_350,
 };
 
+export const HW_CJK_ESTIMATED_BYTES = MMAH_ASSET.estimatedBytes;
+
 let cjkDataMemory: LoadedHwCjkData | null = null;
 let cjkLoadPromise: Promise<LoadedHwCjkData> | null = null;
 
@@ -147,13 +149,17 @@ export function parseMmahJson(rawText: string): LoadedHwCjkData {
 async function fetchTextWithProgress(
   urls: string[],
   estimatedBytes: number,
-  onProgress?: (loaded: number, total: number) => void
+  onProgress?: (loaded: number, total: number) => void,
+  signal?: AbortSignal,
 ): Promise<string> {
   let lastError: unknown = null;
 
   for (const url of urls) {
+    if (signal?.aborted) {
+      throw new DOMException("Download aborted", "AbortError");
+    }
     try {
-      const response = await fetch(url, { mode: "cors", credentials: "omit" });
+      const response = await fetch(url, { mode: "cors", credentials: "omit", signal });
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}`);
       }
@@ -188,11 +194,85 @@ async function fetchTextWithProgress(
 
       return new TextDecoder("utf-8").decode(merged);
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        throw err;
+      }
       lastError = err;
     }
   }
 
   throw lastError instanceof Error ? lastError : new Error("Failed to download CJK handwriting dataset");
+}
+
+export async function prefetchHwCjkData(
+  onProgress?: (progress: HwDownloadProgress) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  onProgress?.({
+    phase: "checking",
+    loadedBytes: 0,
+    totalBytes: MMAH_ASSET.estimatedBytes,
+    percent: 0,
+    fromCache: false,
+  });
+
+  const cache = await openHwCache();
+  if (cache) {
+    const cached = await cache.match(MMAH_ASSET.cacheKey);
+    if (cached) {
+      const headerLen = Number(cached.headers.get("Content-Length") || 0);
+      const size = headerLen > 0 ? headerLen : (await cached.clone().arrayBuffer()).byteLength;
+      onProgress?.({
+        phase: "ready",
+        loadedBytes: size,
+        totalBytes: size,
+        percent: 100,
+        fromCache: true,
+      });
+      return;
+    }
+  }
+
+  const rawText = await fetchTextWithProgress(
+    MMAH_ASSET.urls,
+    MMAH_ASSET.estimatedBytes,
+    (loaded, total) => {
+      const percent = Math.min(99, Math.round((loaded / Math.max(total, 1)) * 99));
+      onProgress?.({
+        phase: "downloading",
+        loadedBytes: loaded,
+        totalBytes: total,
+        percent,
+        fromCache: false,
+      });
+    },
+    signal,
+  );
+
+  const bytes = new TextEncoder().encode(rawText);
+  if (cache) {
+    try {
+      await cache.put(
+        MMAH_ASSET.cacheKey,
+        new Response(bytes, {
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Content-Length": String(bytes.byteLength),
+          },
+        }),
+      );
+    } catch {
+      // Ignore quota errors
+    }
+  }
+
+  onProgress?.({
+    phase: "ready",
+    loadedBytes: bytes.byteLength,
+    totalBytes: bytes.byteLength,
+    percent: 100,
+    fromCache: false,
+  });
 }
 
 export async function hydrateCachedHwCjkData(): Promise<LoadedHwCjkData | null> {

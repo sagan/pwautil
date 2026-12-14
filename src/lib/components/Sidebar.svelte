@@ -58,6 +58,16 @@
       {/if}
     </a>
 
+    <a
+      href="/data"
+      class="nav-item"
+      class:active={router.route.view === "data"}
+      onclick={(e) => nav(e, "/data")}
+    >
+      <Icon name="hard-drive" size={16} />
+      <span>{t("nav.dataManagement")}</span>
+    </a>
+
     <div class="nav-section-title">{t("nav.categories")}</div>
 
     {#each CATEGORIES as cat}

@@ -5,6 +5,7 @@
   import CategoryView from "./views/CategoryView.svelte";
   import ToolView from "./views/ToolView.svelte";
   import HistoryView from "./views/HistoryView.svelte";
+  import DataManagementView from "./views/DataManagementView.svelte";
   import { router } from "./lib/router/router.svelte";
   import { i18n, t } from "./lib/i18n/i18n.svelte";
   import { getToolById, getCategoryById } from "./lib/tools/registry";
@@ -29,6 +30,8 @@
       document.title = cat ? `${t(cat.nameKey)} · ${t("app.name")}` : t("app.name");
     } else if (r.view === "history") {
       document.title = `${t("nav.history")} · ${t("app.name")}`;
+    } else if (r.view === "data") {
+      document.title = `${t("nav.dataManagement")} · ${t("app.name")}`;
     } else {
       document.title = `${t("app.name")} - ${t("app.tagline")}`;
     }
@@ -50,6 +53,8 @@
           <ToolView toolId={router.route.toolId} />
         {:else if router.route.view === "history"}
           <HistoryView />
+        {:else if router.route.view === "data"}
+          <DataManagementView />
         {/if}
       </main>
       {#if router.route.view === "home"}
