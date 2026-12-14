@@ -29,19 +29,55 @@ export default defineConfig({
       workbox: {
         // Precache ALL generated JS chunks (including lazy-loaded tools), CSS, HTML, and static assets
         globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2,json}"],
+        maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: true,
         navigateFallback: "/index.html",
         navigateFallbackDenylist: [/^\/api\//],
+        runtimeCaching: [
+          {
+            urlPattern: /\.wasm$/i,
+            handler: "CacheFirst",
+            options: {
+              cacheName: "wasm-codecs",
+              expiration: {
+                maxEntries: 32,
+                maxAgeSeconds: 60 * 60 * 24 * 90,
+              },
+            },
+          },
+        ],
       },
       devOptions: {
         enabled: false,
       },
     }),
   ],
+  worker: {
+    format: "es",
+  },
   optimizeDeps: {
-    exclude: ["@ffmpeg/ffmpeg", "@ffmpeg/util"],
+    include: [
+      "buffer",
+      "@cornerstonejs/codec-openjpeg/wasmjs",
+      "@jimp/utils",
+      "zod",
+      "wasm-feature-detect",
+    ],
+    exclude: [
+      "@ffmpeg/ffmpeg",
+      "@ffmpeg/util",
+      "@jimp/wasm-webp",
+      "@jimp/wasm-avif",
+      "@jimp/wasm-jxl",
+      "@jimp/wasm-svg",
+      "@jimp/wasm-jpeg2000",
+      "@jsquash/webp",
+      "@jsquash/avif",
+      "@jsquash/jxl",
+      "@resvg/resvg-wasm",
+    ],
   },
   build: {
     target: "es2022",
