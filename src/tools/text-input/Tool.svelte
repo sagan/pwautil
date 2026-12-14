@@ -35,8 +35,10 @@
   import VirtualKeyboard, { type VirtualImeMode } from "./VirtualKeyboard.svelte";
   import VoiceInputPanel from "./VoiceInputPanel.svelte";
   import SpecialCharsPanel from "./SpecialCharsPanel.svelte";
+  import HandwritingPanel from "./HandwritingPanel.svelte";
+  import type { HwFilterMode } from "./handwriting-engine";
 
-  type InputMode = "default" | "ime" | "virtual" | "voice" | "special";
+  type InputMode = "default" | "ime" | "virtual" | "handwriting" | "voice" | "special";
 
   const PAGE_SIZE = 9;
 
@@ -61,13 +63,29 @@
     voiceLang: "zh-CN",
     voiceCont: true as boolean,
     charCat: SPECIAL_CHAR_CATEGORIES[0].id,
+    hwScript: "auto",
+    hwAuto: false as boolean,
   });
 
   function normalizeMode(raw: string): InputMode {
-    if (raw === "default" || raw === "ime" || raw === "virtual" || raw === "voice" || raw === "special") {
+    if (
+      raw === "default" ||
+      raw === "ime" ||
+      raw === "virtual" ||
+      raw === "handwriting" ||
+      raw === "voice" ||
+      raw === "special"
+    ) {
       return raw;
     }
     return "ime";
+  }
+
+  function normalizeHwScript(raw: string): HwFilterMode {
+    if (raw === "auto" || raw === "cjk" || raw === "kana" || raw === "latin") {
+      return raw;
+    }
+    return "auto";
   }
 
   function normalizeImeLang(raw: string): ImeLang {
@@ -101,6 +119,8 @@
   let voiceLang = $derived<string>(params.state.voiceLang || "zh-CN");
   let voiceCont = $derived<boolean>(params.state.voiceCont);
   let charCat = $derived<string>(normalizeCharCat(params.state.charCat));
+  let hwScript = $derived<HwFilterMode>(normalizeHwScript(params.state.hwScript));
+  let hwAuto = $derived<boolean>(params.state.hwAuto);
 
   // Composition state
   let compositionRaw = $state("");
@@ -517,6 +537,16 @@
     params.syncToUrl();
   }
 
+  function setHwScript(next: HwFilterMode) {
+    params.state.hwScript = next;
+    params.syncToUrl();
+  }
+
+  function setHwAuto(next: boolean) {
+    params.state.hwAuto = next;
+    params.syncToUrl();
+  }
+
   async function handleDownloadDict(lang: DictLang) {
     dictError = "";
     try {
@@ -589,6 +619,8 @@
         voiceLang,
         voiceCont,
         charCat,
+        hwScript,
+        hwAuto,
       },
     });
     savedToast = true;
@@ -626,6 +658,15 @@
       >
         <Icon name="keyboard" size={15} />
         <span>{t("textInput.mode.virtual")}</span>
+      </button>
+      <button
+        type="button"
+        class="mode-btn"
+        class:active={inputMode === "handwriting"}
+        onclick={() => switchInputMode("handwriting")}
+      >
+        <Icon name="pencil" size={15} />
+        <span>{t("textInput.mode.handwriting")}</span>
       </button>
       <button
         type="button"
@@ -817,7 +858,7 @@
       bind:this={textareaEl}
       class="textarea editor-textarea"
       bind:value={text}
-      inputmode={inputMode === "virtual" ? "none" : undefined}
+      inputmode={inputMode === "virtual" || inputMode === "handwriting" ? "none" : undefined}
       placeholder={activeImeLang ? t("textInput.placeholderIme") : t("textInput.placeholderDefault")}
       onkeydown={handleTextareaKeydown}
       onclick={syncSelectionFromEl}
@@ -906,7 +947,16 @@
   </div>
 
   <!-- Mode-specific Panels -->
-  {#if inputMode === "voice"}
+  {#if inputMode === "handwriting"}
+    <HandwritingPanel
+      scriptFilter={hwScript}
+      autoCommit={hwAuto}
+      onchangescript={setHwScript}
+      onchangeautocommit={setHwAuto}
+      oncommit={(chunk) => insertAtCursor(chunk)}
+      onbackspace={deleteBackwardAtCursor}
+    />
+  {:else if inputMode === "voice"}
     <VoiceInputPanel
       lang={voiceLang}
       continuous={voiceCont}
