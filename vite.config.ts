@@ -1,9 +1,90 @@
-import { defineConfig } from "vite";
+import fs from "node:fs";
+import path from "node:path";
+import { defineConfig, type Plugin } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { VitePWA } from "vite-plugin-pwa";
 
+function readPkgVersion(pkgName: string): string {
+  try {
+    const pkgPath = path.resolve("node_modules", pkgName, "package.json");
+    return JSON.parse(fs.readFileSync(pkgPath, "utf8")).version || "latest";
+  } catch {
+    return "latest";
+  }
+}
+
+/**
+ * `@superdoc/docx-engine` ships a pre-built, already-minified ~23 MB ESM bundle.
+ * Parsing and re-minifying it through Rollup/esbuild spikes build RAM to >5 GB
+ * (OOMing on Cloudflare Workers' 2 GB Node heap). Externalize it on build and
+ * copy its pre-built ESM + worker assets directly into `dist/assets/docx-engine/`.
+ */
+function externalizeDocxEngine(): Plugin {
+  const version = readPkgVersion("@superdoc/docx-engine");
+  const relDir = `assets/docx-engine/${version}`;
+  const publicUrl = `/${relDir}/docx-engine.es.js`;
+  let outDir = "dist";
+
+  return {
+    name: "externalize-docx-engine",
+    apply: "build",
+    enforce: "pre",
+    configResolved(config) {
+      outDir = config.build.outDir;
+    },
+    resolveId(id) {
+      if (id === "@superdoc/docx-engine") {
+        return { id: publicUrl, external: true };
+      }
+      return null;
+    },
+    writeBundle() {
+      const srcDist = path.resolve("node_modules/@superdoc/docx-engine/dist");
+      const targetDir = path.resolve(outDir, relDir);
+      fs.mkdirSync(targetDir, { recursive: true });
+      fs.copyFileSync(
+        path.join(srcDist, "docx-engine.es.js"),
+        path.join(targetDir, "docx-engine.es.js"),
+      );
+      const srcAssets = path.join(srcDist, "assets");
+      if (fs.existsSync(srcAssets)) {
+        fs.cpSync(srcAssets, path.join(targetDir, "assets"), { recursive: true });
+      }
+    },
+  };
+}
+
+/**
+ * `ocr-engine.ts` downloads and caches `ort-wasm-simd-threaded.jsep.wasm` (29 MB)
+ * from CDN at runtime and passes `wasmBinary` directly to onnxruntime-web.
+ * Rewrite the unused fallback `new URL("ort-wasm-simd-threaded.jsep.wasm", import.meta.url)`
+ * inside `onnxruntime-web` so Vite does not emit a 29 MB asset (which also exceeds
+ * Cloudflare Workers Static Assets' 25 MiB per-file limit).
+ */
+function externalizeOrtWasmAsset(): Plugin {
+  const ortVersion = readPkgVersion("onnxruntime-web");
+  const cdnWasmUrl = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ortVersion}/dist/ort-wasm-simd-threaded.jsep.wasm`;
+  const targetPattern = /new URL\((["'])ort-wasm-simd-threaded\.jsep\.wasm\1,\s*import\.meta\.url\)/g;
+
+  return {
+    name: "externalize-ort-wasm-asset",
+    apply: "build",
+    enforce: "pre",
+    transform(code, id) {
+      if (!id.includes("onnxruntime-web") || !code.includes("ort-wasm-simd-threaded.jsep.wasm")) {
+        return null;
+      }
+      const replaced = code.replace(targetPattern, `new URL("${cdnWasmUrl}")`);
+      if (replaced === code) return null;
+      return { code: replaced, map: null };
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
+    externalizeDocxEngine(),
+    externalizeOrtWasmAsset(),
     svelte(),
     VitePWA({
       registerType: "autoUpdate",
@@ -29,7 +110,7 @@ export default defineConfig({
       workbox: {
         // Precache ALL generated JS chunks (including lazy-loaded tools), CSS, HTML, and static assets
         globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2,json}"],
-        globIgnores: ["**/docx-engine*.js"],
+        globIgnores: ["**/docx-engine/**"],
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         cleanupOutdatedCaches: true,
         clientsClaim: true,
@@ -38,12 +119,12 @@ export default defineConfig({
         navigateFallbackDenylist: [/^\/api\//],
         runtimeCaching: [
           {
-            urlPattern: /\/assets\/docx-engine.*\.js$/i,
+            urlPattern: /\/assets\/docx-engine\/.*\.js$/i,
             handler: "CacheFirst",
             options: {
               cacheName: "docx-engine",
               expiration: {
-                maxEntries: 4,
+                maxEntries: 8,
                 maxAgeSeconds: 60 * 60 * 24 * 90,
               },
             },
@@ -97,6 +178,7 @@ export default defineConfig({
   build: {
     target: "es2022",
     cssCodeSplit: true,
+    reportCompressedSize: false,
     rollupOptions: {
       output: {
         manualChunks(id) {
