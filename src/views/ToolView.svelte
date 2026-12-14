@@ -5,14 +5,15 @@
   import { getToolById, getCategoryById } from "../lib/tools/registry";
   import { router } from "../lib/router/router.svelte";
   import { historyStore, type HistoryEntry } from "../lib/storage/history.svelte";
-  import { copyToClipboard } from "../lib/utils/clipboard";
   import { t } from "../lib/i18n/i18n.svelte";
 
   interface Props {
     toolId: string;
+    historyOpen?: boolean;
+    onHistoryOpenChange?: (open: boolean) => void;
   }
 
-  let { toolId }: Props = $props();
+  let { toolId, historyOpen = false, onHistoryOpenChange }: Props = $props();
 
   let tool = $derived(getToolById(toolId));
   let category = $derived(tool ? getCategoryById(tool.category) : undefined);
@@ -22,9 +23,25 @@
   let LoadedComponent = $state<Component<Record<string, never>> | null>(null);
   let loading = $state(true);
   let loadError = $state("");
-  let historyOpen = $state(false);
-  let linkCopied = $state(false);
+  let localHistoryOpen = $state(false);
+  let infoOpen = $state(false);
+  let headerEl = $state<HTMLElement | null>(null);
   let restoreTick = $state(0);
+
+  let isHistoryDrawerOpen = $derived(onHistoryOpenChange ? historyOpen : localHistoryOpen);
+
+  function setHistoryOpen(open: boolean) {
+    if (onHistoryOpenChange) {
+      onHistoryOpenChange(open);
+    } else {
+      localHistoryOpen = open;
+    }
+  }
+
+  $effect(() => {
+    void toolId;
+    infoOpen = false;
+  });
 
   $effect(() => {
     const currentTool = tool;
@@ -56,18 +73,25 @@
     };
   });
 
-  async function shareLink() {
-    const ok = await copyToClipboard(window.location.href);
-    if (!ok) return;
-    linkCopied = true;
-    setTimeout(() => (linkCopied = false), 1500);
-  }
-
   function handleRestore(entry: HistoryEntry) {
     router.replaceQuery(entry.params);
     restoreTick += 1;
   }
+
+  function handleWindowClick(e: MouseEvent) {
+    if (infoOpen && headerEl && !headerEl.contains(e.target as Node)) {
+      infoOpen = false;
+    }
+  }
+
+  function handleWindowKeydown(e: KeyboardEvent) {
+    if (infoOpen && e.key === "Escape") {
+      infoOpen = false;
+    }
+  }
 </script>
+
+<svelte:window onclick={handleWindowClick} onkeydown={handleWindowKeydown} />
 
 {#if !tool}
   <div class="panel not-found">
@@ -77,53 +101,68 @@
     </button>
   </div>
 {:else}
-  <div class="tool-header">
+  <div class="tool-header" bind:this={headerEl}>
     <div class="tool-header-main">
-      <div class="title-row">
-        <div class="tool-icon">
-          <Icon name={tool.icon} size={22} />
-        </div>
-        <div>
-          <h1>
-            {#if category}<a
-                class="title-category"
-                href="/category/{category.id}"
-                onclick={(e) => {
-                  e.preventDefault();
-                  router.navigate(`/category/${category.id}`);
-                }}
-              >
-                {t(category.nameKey)}
-              </a><span class="title-sep">/</span>{/if}{t(tool.nameKey)}
-          </h1>
-          <p class="tool-desc">{t(tool.descKey)}</p>
-        </div>
-      </div>
+      <h1>
+        {#if category}<a
+            class="title-category"
+            href="/category/{category.id}"
+            onclick={(e) => {
+              e.preventDefault();
+              router.navigate(`/category/${category.id}`);
+            }}
+          >
+            {t(category.nameKey)}
+          </a><span class="title-sep">/</span>{/if}<span class="title-name">{t(tool.nameKey)}</span>
+      </h1>
     </div>
 
     <div class="tool-actions">
-      <button type="button" class="btn btn-sm" onclick={shareLink}>
-        <Icon name={linkCopied ? "check" : "share"} size={14} />
-        <span>{linkCopied ? t("common.linkCopied") : t("common.shareLink")}</span>
-      </button>
-      <button type="button" class="btn btn-sm" onclick={() => (historyOpen = true)}>
-        <Icon name="history" size={14} />
-        <span>{t("common.history")}</span>
-        {#if toolHistoryCount > 0}
-          <span class="badge">{toolHistoryCount}</span>
-        {/if}
+      <button
+        type="button"
+        class="btn btn-sm btn-ghost icon-btn"
+        class:active={infoOpen}
+        onclick={() => (infoOpen = !infoOpen)}
+        title={t("nav.toolInfo")}
+        aria-label={t("nav.toolInfo")}
+        aria-expanded={infoOpen}
+      >
+        <Icon name="info" size={16} />
       </button>
       <button
         type="button"
-        class="btn btn-sm"
+        class="btn btn-sm btn-ghost icon-btn"
         class:fav-active={isFav}
         onclick={() => historyStore.toggleFavorite(tool.id)}
         title={isFav ? t("common.unfavorite") : t("common.favorite")}
         aria-label={isFav ? t("common.unfavorite") : t("common.favorite")}
       >
-        <Icon name={isFav ? "star-filled" : "star"} size={14} />
+        <Icon name={isFav ? "star-filled" : "star"} size={16} />
+      </button>
+      <button
+        type="button"
+        class="btn btn-sm btn-ghost icon-btn"
+        class:history-active={isHistoryDrawerOpen}
+        onclick={() => {
+          infoOpen = false;
+          setHistoryOpen(true);
+        }}
+        title={t("common.history")}
+        aria-label={t("common.history")}
+        aria-expanded={isHistoryDrawerOpen}
+      >
+        <Icon name="history" size={16} />
+        {#if toolHistoryCount > 0}
+          <span class="mini-count">{toolHistoryCount}</span>
+        {/if}
       </button>
     </div>
+
+    {#if infoOpen}
+      <div class="info-popover" role="tooltip">
+        <p class="info-desc">{t(tool.descKey)}</p>
+      </div>
+    {/if}
   </div>
 
   {#if loading}
@@ -139,29 +178,53 @@
     {/key}
   {/if}
 
-  <HistoryDrawer toolId={tool.id} open={historyOpen} onclose={() => (historyOpen = false)} onrestore={handleRestore} />
+  <HistoryDrawer
+    toolId={tool.id}
+    open={isHistoryDrawerOpen}
+    onclose={() => setHistoryOpen(false)}
+    onrestore={handleRestore}
+  />
 {/if}
 
 <style>
   .tool-header {
-    display: flex;
-    flex-wrap: wrap;
+    position: relative;
+    display: none;
     align-items: center;
     justify-content: space-between;
-    gap: 14px;
-    margin-bottom: 18px;
+    gap: 8px;
+    margin-bottom: 14px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border);
   }
 
-  .title-row {
+  @media (max-width: 960px) {
+    .tool-header {
+      display: flex;
+    }
+  }
+
+  .tool-header-main {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .tool-header h1 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.35;
     display: flex;
     align-items: center;
-    gap: 12px;
+    min-width: 0;
+    white-space: nowrap;
   }
 
   .title-category {
     color: var(--text-secondary);
     font-weight: 500;
     text-decoration: none;
+    flex-shrink: 0;
     transition: color 0.15s;
   }
 
@@ -170,45 +233,72 @@
   }
 
   .title-sep {
-    margin: 0 6px;
+    margin: 0 5px;
     color: var(--text-muted);
     font-weight: 400;
-  }
-
-  .tool-icon {
-    width: 42px;
-    height: 42px;
-    border-radius: 10px;
-    background: var(--primary-soft);
-    color: var(--primary);
-    display: flex;
-    align-items: center;
-    justify-content: center;
     flex-shrink: 0;
   }
 
-  .tool-header h1 {
-    margin: 0;
-    font-size: 20px;
-    line-height: 1.25;
-  }
-
-  .tool-desc {
-    margin: 2px 0 0;
-    font-size: 13px;
-    color: var(--text-secondary);
+  .title-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .tool-actions {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: 4px;
+    flex-shrink: 0;
   }
 
-  .fav-active {
+  .icon-btn {
+    padding: 5px 6px;
+    color: var(--text-secondary);
+  }
+
+  .icon-btn:hover,
+  .icon-btn.active {
+    color: var(--text);
+    background: var(--bg-subtle);
+  }
+
+  .fav-active,
+  .fav-active:hover {
     color: var(--warning);
-    border-color: color-mix(in srgb, var(--warning) 45%, var(--border));
+  }
+
+  .history-active {
+    background: var(--primary-soft);
+    color: var(--primary);
+  }
+
+  .mini-count {
+    font-size: 11px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    color: var(--text-muted);
+  }
+
+  .info-popover {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    right: 0;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-lg);
+    padding: 12px 14px;
+    z-index: 30;
+  }
+
+  .info-desc {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--text-secondary);
   }
 
   .loading-box {

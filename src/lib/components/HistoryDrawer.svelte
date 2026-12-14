@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
   import { historyStore, type HistoryEntry } from "../storage/history.svelte";
+  import { router } from "../router/router.svelte";
   import { i18n, t } from "../i18n/i18n.svelte";
   import { formatRelativeTime } from "../utils/clipboard";
 
@@ -18,7 +19,21 @@
     if (entries.length === 0) return;
     historyStore.clearAll(toolId);
   }
+
+  function openAllHistory(e: MouseEvent) {
+    e.preventDefault();
+    onclose();
+    router.navigate("/history");
+  }
+
+  function handleKeydown(e: KeyboardEvent) {
+    if (open && e.key === "Escape") {
+      onclose();
+    }
+  }
 </script>
+
+<svelte:window onkeydown={handleKeydown} />
 
 {#if open}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -99,6 +114,16 @@
             {/each}
           </div>
         {/if}
+      </div>
+
+      <div class="drawer-footer">
+        <a href="/history" class="all-history-link" onclick={openAllHistory}>
+          <span>{t("nav.viewAllHistory")}</span>
+          {#if historyStore.entries.length > 0}
+            <span class="badge">{historyStore.entries.length}</span>
+          {/if}
+          <Icon name="arrow-right" size={14} class="all-history-arrow" />
+        </a>
       </div>
     </aside>
   </div>
@@ -234,5 +259,33 @@
     align-items: center;
     justify-content: space-between;
     margin-top: 2px;
+  }
+
+  .drawer-footer {
+    flex-shrink: 0;
+    padding: 10px 14px;
+    border-top: 1px solid var(--border);
+    background: var(--bg-elevated);
+  }
+
+  .all-history-link {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--primary);
+    background: var(--primary-soft);
+    transition: background 0.12s;
+  }
+
+  .all-history-link:hover {
+    background: color-mix(in srgb, var(--primary) 18%, transparent);
+  }
+
+  .all-history-link :global(.all-history-arrow) {
+    margin-left: auto;
   }
 </style>

@@ -1,29 +1,33 @@
 <script lang="ts">
+  import { version as VERSION } from "../../../package.json";
   import Icon from "./Icon.svelte";
+  import ToolSearchDropdown from "./ToolSearchDropdown.svelte";
   import { i18n, t } from "../i18n/i18n.svelte";
   import { LOCALES } from "../i18n/translations";
   import { themeStore, type ThemeMode } from "../theme/theme.svelte";
   import { pwaStore } from "../pwa/pwa.svelte";
-  import { CATEGORIES, TOOLS, getToolsByCategory, getToolById } from "../tools/registry";
+  import { getCategoryById, getToolById } from "../tools/registry";
   import { router } from "../router/router.svelte";
   import { historyStore } from "../storage/history.svelte";
+  import { copyToClipboard } from "../utils/clipboard";
 
   interface Props {
     onToggleMenu: () => void;
+    onOpenToolHistory: () => void;
+    toolHistoryOpen?: boolean;
   }
 
-  let { onToggleMenu }: Props = $props();
+  let { onToggleMenu, onOpenToolHistory, toolHistoryOpen = false }: Props = $props();
 
-  let openCategoryId = $state<string | null>(null);
-  let closeTimer: ReturnType<typeof setTimeout> | null = null;
-  let searchQuery = $state("");
-  let searchFocused = $state(false);
-  let activeSearchIndex = $state(0);
-  let searchInputEl = $state<HTMLInputElement | null>(null);
-  let searchDropdownEl = $state<HTMLElement | null>(null);
-  let navEl = $state<HTMLElement | null>(null);
+  let infoOpen = $state(false);
+  let infoWrapEl = $state<HTMLElement | null>(null);
   let moreMenuOpen = $state(false);
   let moreMenuEl = $state<HTMLElement | null>(null);
+  let searchOpen = $state(false);
+  let linkCopied = $state(false);
+
+  const isMac =
+    typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
 
   const THEME_OPTIONS: { mode: ThemeMode; icon: string; shortKey: string; titleKey: string }[] = [
     { mode: "light", icon: "sun", shortKey: "theme.lightShort", titleKey: "theme.light" },
@@ -31,121 +35,68 @@
     { mode: "system", icon: "monitor", shortKey: "theme.systemShort", titleKey: "theme.system" },
   ];
 
-  let activeToolCategory = $derived.by(() => {
-    const r = router.route;
-    if (r.view === "category") return r.categoryId;
-    if (r.view === "tool") return getToolById(r.toolId)?.category ?? null;
-    return null;
-  });
-
-  let matchingTools = $derived.by(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [];
-    return TOOLS.filter((tool) => {
-      const name = t(tool.nameKey).toLowerCase();
-      const desc = t(tool.descKey).toLowerCase();
-      return (
-        name.includes(q) ||
-        desc.includes(q) ||
-        tool.id.includes(q) ||
-        tool.keywords.some((k) => k.toLowerCase().includes(q))
-      );
-    }).slice(0, 8);
-  });
+  let currentTool = $derived(router.route.view === "tool" ? getToolById(router.route.toolId) : undefined);
+  let currentCategory = $derived(
+    currentTool
+      ? getCategoryById(currentTool.category)
+      : router.route.view === "category"
+        ? getCategoryById(router.route.categoryId)
+        : undefined,
+  );
+  let isFav = $derived(currentTool ? historyStore.isFavorite(currentTool.id) : false);
+  let toolHistoryCount = $derived(currentTool ? historyStore.forTool(currentTool.id).length : 0);
 
   $effect(() => {
-    void matchingTools;
-    activeSearchIndex = 0;
+    void router.pathname;
+    infoOpen = false;
+    moreMenuOpen = false;
+    linkCopied = false;
   });
 
-  function clearCloseTimer() {
-    if (closeTimer) {
-      clearTimeout(closeTimer);
-      closeTimer = null;
-    }
-  }
-
-  function openCategory(catId: string) {
-    clearCloseTimer();
-    openCategoryId = catId;
-  }
-
-  function scheduleCloseCategory() {
-    clearCloseTimer();
-    closeTimer = setTimeout(() => {
-      openCategoryId = null;
-      closeTimer = null;
-    }, 120);
-  }
-
-  function closeCategory() {
-    clearCloseTimer();
-    openCategoryId = null;
+  function closePopovers() {
+    infoOpen = false;
+    moreMenuOpen = false;
+    searchOpen = false;
   }
 
   function goTo(e: MouseEvent, path: string) {
     e.preventDefault();
-    closeCategory();
+    closePopovers();
     router.navigate(path);
   }
 
-  function selectTool(toolId: string) {
-    searchQuery = "";
-    searchFocused = false;
-    activeSearchIndex = 0;
-    openCategoryId = null;
-    searchInputEl?.blur();
-    router.navigate(`/tool/${toolId}`);
+  function toggleSearch() {
+    infoOpen = false;
+    moreMenuOpen = false;
+    searchOpen = !searchOpen;
   }
 
-  function scrollActiveSearchResultIntoView() {
-    searchDropdownEl
-      ?.querySelector<HTMLElement>(`[data-search-index="${activeSearchIndex}"]`)
-      ?.scrollIntoView({ block: "nearest" });
-  }
-
-  function handleSearchKeydown(e: KeyboardEvent) {
-    if (e.isComposing || !searchFocused || !searchQuery.trim() || matchingTools.length === 0) {
-      return;
-    }
-
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      activeSearchIndex = (activeSearchIndex + 1) % matchingTools.length;
-      scrollActiveSearchResultIntoView();
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      activeSearchIndex = (activeSearchIndex - 1 + matchingTools.length) % matchingTools.length;
-      scrollActiveSearchResultIntoView();
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      const tool = matchingTools[activeSearchIndex];
-      if (tool) {
-        selectTool(tool.id);
-      }
-    }
+  async function shareLink() {
+    const ok = await copyToClipboard(window.location.href);
+    if (!ok) return;
+    linkCopied = true;
+    setTimeout(() => {
+      linkCopied = false;
+    }, 1500);
   }
 
   function handleGlobalKeydown(e: KeyboardEvent) {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
-      openCategoryId = null;
-      searchInputEl?.focus();
+      toggleSearch();
+      return;
     }
     if (e.key === "Escape") {
-      if (openCategoryId) openCategoryId = null;
+      if (searchOpen) searchOpen = false;
+      if (infoOpen) infoOpen = false;
       if (moreMenuOpen) moreMenuOpen = false;
-      if (searchFocused) {
-        searchFocused = false;
-        searchInputEl?.blur();
-      }
     }
   }
 
   function handleWindowClick(e: MouseEvent) {
     const target = e.target as Node;
-    if (openCategoryId && navEl && !navEl.contains(target)) {
-      openCategoryId = null;
+    if (infoOpen && infoWrapEl && !infoWrapEl.contains(target)) {
+      infoOpen = false;
     }
     if (moreMenuOpen && moreMenuEl && !moreMenuEl.contains(target)) {
       moreMenuOpen = false;
@@ -165,140 +116,81 @@
       <a href="/" class="brand-link" onclick={(e) => goTo(e, "/")}>
         <img src="/favicon.svg" alt="PWAUtil" class="brand-logo" width="26" height="26" />
         <span class="brand-name">{t("app.name")}</span>
+        <span class="app-version">v{VERSION}</span>
       </a>
 
-      <nav class="desktop-nav" bind:this={navEl} aria-label={t("nav.categories")}>
-        {#each CATEGORIES as cat}
-          {@const tools = getToolsByCategory(cat.id)}
-          {@const isOpen = openCategoryId === cat.id}
-          {@const isActive = activeToolCategory === cat.id}
-          <div
-            class="dropdown-wrap"
-            role="presentation"
-            onmouseenter={() => openCategory(cat.id)}
-            onmouseleave={scheduleCloseCategory}
-          >
+      {#if currentTool}
+        <div class="desktop-context">
+          <span class="header-divider" aria-hidden="true"></span>
+
+          <div class="tool-breadcrumb">
+            {#if currentCategory}
+              <a
+                href="/category/{currentCategory.id}"
+                class="ctx-category"
+                onclick={(e) => goTo(e, `/category/${currentCategory.id}`)}
+              >
+                {t(currentCategory.nameKey)}
+              </a>
+              <span class="ctx-sep" aria-hidden="true">/</span>
+            {/if}
+            <span class="ctx-tool-name">{t(currentTool.nameKey)}</span>
+          </div>
+
+          <div class="info-wrap" bind:this={infoWrapEl}>
             <button
               type="button"
-              class="nav-trigger"
-              class:open={isOpen}
-              class:active={isActive}
-              aria-expanded={isOpen}
-              aria-haspopup="menu"
-              onclick={() => openCategory(cat.id)}
+              class="btn btn-sm btn-ghost icon-btn"
+              class:active={infoOpen}
+              title={t("nav.toolInfo")}
+              aria-label={t("nav.toolInfo")}
+              aria-expanded={infoOpen}
+              onclick={() => {
+                moreMenuOpen = false;
+                searchOpen = false;
+                infoOpen = !infoOpen;
+              }}
             >
-              <Icon name={cat.icon} size={15} />
-              <span>{t(cat.nameKey)}</span>
-              <Icon name="chevron-down" size={13} class={isOpen ? "chev rotated" : "chev"} />
+              <Icon name="info" size={16} />
             </button>
 
-            {#if isOpen}
-              <div class="dropdown-menu" role="menu">
-                <a
-                  href="/category/{cat.id}"
-                  class="dropdown-header"
-                  role="menuitem"
-                  onclick={(e) => goTo(e, `/category/${cat.id}`)}
-                >
-                  <span class="dh-title">{t(cat.nameKey)}</span>
-                  <span class="dh-all">{t("common.toolCount", { count: tools.length })} →</span>
-                </a>
-                <div class="dropdown-list">
-                  {#each tools as tool}
-                    <a
-                      href="/tool/{tool.id}"
-                      class="dropdown-item"
-                      class:active={router.route.view === "tool" && router.route.toolId === tool.id}
-                      role="menuitem"
-                      onclick={(e) => goTo(e, `/tool/${tool.id}`)}
-                    >
-                      <span class="di-icon"><Icon name={tool.icon} size={16} /></span>
-                      <span class="di-text">
-                        <span class="di-name">{t(tool.nameKey)}</span>
-                        <span class="di-desc">{t(tool.descKey)}</span>
-                      </span>
-                    </a>
-                  {/each}
-                </div>
+            {#if infoOpen}
+              <div class="info-popover" role="tooltip">
+                <p class="info-desc">{t(currentTool.descKey)}</p>
               </div>
             {/if}
           </div>
-        {/each}
-      </nav>
+
+          <button
+            type="button"
+            class="btn btn-sm btn-ghost icon-btn"
+            class:fav-active={isFav}
+            onclick={() => historyStore.toggleFavorite(currentTool.id)}
+            title={isFav ? t("common.unfavorite") : t("common.favorite")}
+            aria-label={isFav ? t("common.unfavorite") : t("common.favorite")}
+          >
+            <Icon name={isFav ? "star-filled" : "star"} size={16} />
+          </button>
+        </div>
+      {:else if router.route.view === "category" && currentCategory}
+        <div class="desktop-context">
+          <span class="header-divider" aria-hidden="true"></span>
+          <span class="ctx-page-title">{t(currentCategory.nameKey)}</span>
+        </div>
+      {:else if router.route.view === "history"}
+        <div class="desktop-context">
+          <span class="header-divider" aria-hidden="true"></span>
+          <span class="ctx-page-title">{t("nav.history")}</span>
+        </div>
+      {:else if router.route.view === "data"}
+        <div class="desktop-context">
+          <span class="header-divider" aria-hidden="true"></span>
+          <span class="ctx-page-title">{t("nav.dataManagement")}</span>
+        </div>
+      {/if}
     </div>
 
     <div class="topbar-right">
-      <div class="search-wrap">
-        <Icon name="search" size={14} class="search-icon" />
-        <input
-          bind:this={searchInputEl}
-          type="search"
-          class="search-input"
-          role="combobox"
-          aria-autocomplete="list"
-          aria-expanded={searchFocused && Boolean(searchQuery.trim())}
-          aria-controls="header-search-results"
-          aria-activedescendant={searchFocused && matchingTools.length > 0 && matchingTools[activeSearchIndex]
-            ? `header-search-option-${matchingTools[activeSearchIndex].id}`
-            : undefined}
-          placeholder={t("nav.searchShort")}
-          title={t("nav.searchPlaceholder")}
-          bind:value={searchQuery}
-          onkeydown={handleSearchKeydown}
-          onfocus={() => {
-            openCategoryId = null;
-            moreMenuOpen = false;
-            searchFocused = true;
-            activeSearchIndex = 0;
-          }}
-          onblur={() => setTimeout(() => (searchFocused = false), 150)}
-        />
-        {#if searchFocused && searchQuery.trim()}
-          <div class="search-dropdown" id="header-search-results" role="listbox" bind:this={searchDropdownEl}>
-            {#if matchingTools.length === 0}
-              <div class="search-empty">{t("nav.noResults")}</div>
-            {:else}
-              {#each matchingTools as tool, idx}
-                <button
-                  type="button"
-                  id="header-search-option-{tool.id}"
-                  role="option"
-                  aria-selected={idx === activeSearchIndex}
-                  data-search-index={idx}
-                  class="search-result"
-                  class:active={idx === activeSearchIndex}
-                  onmouseenter={() => (activeSearchIndex = idx)}
-                  onmousedown={(e) => {
-                    e.preventDefault();
-                    selectTool(tool.id);
-                  }}
-                >
-                  <span class="sr-icon"><Icon name={tool.icon} size={16} /></span>
-                  <span class="sr-text">
-                    <span class="sr-name">{t(tool.nameKey)}</span>
-                    <span class="sr-desc">{t(tool.descKey)}</span>
-                  </span>
-                </button>
-              {/each}
-            {/if}
-          </div>
-        {/if}
-      </div>
-
-      <a
-        href="/history"
-        class="btn btn-sm btn-ghost desktop-only"
-        class:history-active={router.route.view === "history"}
-        title={t("nav.history")}
-        aria-label={t("nav.history")}
-        onclick={(e) => goTo(e, "/history")}
-      >
-        <Icon name="history" size={16} />
-        {#if historyStore.entries.length > 0}
-          <span class="mini-count">{historyStore.entries.length}</span>
-        {/if}
-      </a>
-
       {#if !pwaStore.isOnline}
         <span class="badge badge-warning hide-sm">
           <Icon name="wifi-off" size={12} />
@@ -313,6 +205,40 @@
         </button>
       {/if}
 
+      {#if currentTool}
+        <button
+          type="button"
+          class="btn btn-sm btn-ghost desktop-only"
+          class:history-active={toolHistoryOpen}
+          title={t("common.history")}
+          aria-label={t("common.history")}
+          aria-expanded={toolHistoryOpen}
+          onclick={() => {
+            closePopovers();
+            onOpenToolHistory();
+          }}
+        >
+          <Icon name="history" size={16} />
+          {#if toolHistoryCount > 0}
+            <span class="mini-count">{toolHistoryCount}</span>
+          {/if}
+        </button>
+      {:else}
+        <a
+          href="/history"
+          class="btn btn-sm btn-ghost desktop-only"
+          class:history-active={router.route.view === "history"}
+          title={t("nav.history")}
+          aria-label={t("nav.history")}
+          onclick={(e) => goTo(e, "/history")}
+        >
+          <Icon name="history" size={16} />
+          {#if historyStore.entries.length > 0}
+            <span class="mini-count">{historyStore.entries.length}</span>
+          {/if}
+        </a>
+      {/if}
+
       <div class="more-menu-wrap" bind:this={moreMenuEl}>
         <button
           type="button"
@@ -323,8 +249,8 @@
           aria-expanded={moreMenuOpen}
           aria-haspopup="menu"
           onclick={() => {
-            openCategoryId = null;
-            searchFocused = false;
+            infoOpen = false;
+            searchOpen = false;
             moreMenuOpen = !moreMenuOpen;
           }}
         >
@@ -333,6 +259,21 @@
 
         {#if moreMenuOpen}
           <div class="more-dropdown" role="menu" aria-label={t("nav.more")}>
+            {#if currentTool}
+              <button
+                type="button"
+                class="more-menu-item more-menu-btn"
+                class:copied={linkCopied}
+                role="menuitem"
+                onclick={shareLink}
+              >
+                <Icon name={linkCopied ? "check" : "share"} size={15} />
+                <span>{linkCopied ? t("common.linkCopied") : t("common.shareLink")}</span>
+              </button>
+
+              <div class="more-divider"></div>
+            {/if}
+
             <div class="more-section">
               <div class="more-label">{t("theme.label")}</div>
               <div class="segmented-group" role="group" aria-label={t("theme.label")}>
@@ -386,17 +327,32 @@
           </div>
         {/if}
       </div>
+
+      <button
+        type="button"
+        class="btn btn-sm btn-ghost search-trigger"
+        class:active={searchOpen}
+        title={t("nav.searchPlaceholder")}
+        aria-label={t("nav.searchTools")}
+        aria-expanded={searchOpen}
+        onclick={toggleSearch}
+      >
+        <Icon name="search" size={16} />
+        <kbd class="shortcut-kbd desktop-only">{isMac ? "⌘K" : "Ctrl K"}</kbd>
+      </button>
     </div>
   </div>
 </header>
 
+<ToolSearchDropdown open={searchOpen} onclose={() => (searchOpen = false)} />
+
 <style>
   .topbar {
     position: relative;
-    z-index: 35;
+    z-index: 45;
     flex-shrink: 0;
     height: var(--header-height);
-    background: color-mix(in srgb, var(--bg-elevated) 90%, transparent);
+    background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
     backdrop-filter: blur(12px);
     border-bottom: 1px solid var(--border);
   }
@@ -416,6 +372,7 @@
     align-items: center;
     gap: 10px;
     min-width: 0;
+    flex: 1;
   }
 
   .menu-btn {
@@ -427,7 +384,6 @@
     align-items: center;
     gap: 8px;
     flex-shrink: 0;
-    margin-right: 6px;
   }
 
   .brand-logo {
@@ -440,164 +396,103 @@
     letter-spacing: -0.02em;
   }
 
-  .desktop-nav {
+  .desktop-context {
     display: flex;
     align-items: center;
-    gap: 2px;
+    gap: 6px;
+    min-width: 0;
   }
 
-  .dropdown-wrap {
+  .header-divider {
+    width: 1px;
+    height: 20px;
+    background: var(--border-strong);
+    margin: 0 4px;
+    flex-shrink: 0;
+  }
+
+  .tool-breadcrumb {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    font-size: 14.5px;
+    line-height: 1.3;
+    white-space: nowrap;
+  }
+
+  .ctx-category {
+    color: var(--text-secondary);
+    font-weight: 500;
+    flex-shrink: 0;
+    transition: color 0.12s;
+  }
+
+  .ctx-category:hover {
+    color: var(--primary);
+  }
+
+  .ctx-sep {
+    margin: 0 6px;
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+
+  .ctx-tool-name,
+  .ctx-page-title {
+    font-weight: 600;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ctx-page-title {
+    font-size: 14.5px;
+  }
+
+  .icon-btn {
+    padding: 5px 6px;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+  }
+
+  .icon-btn:hover,
+  .icon-btn.active {
+    color: var(--text);
+    background: var(--bg-subtle);
+  }
+
+  .fav-active,
+  .fav-active:hover {
+    color: var(--warning);
+  }
+
+  .info-wrap {
     position: relative;
-  }
-
-  .nav-trigger {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    padding: 6px 10px;
-    border-radius: var(--radius-sm);
-    border: 1px solid transparent;
-    background: transparent;
-    color: var(--text-secondary);
-    font-size: 13px;
-    font-weight: 500;
-    white-space: nowrap;
-    transition:
-      background 0.12s,
-      color 0.12s;
+    flex-shrink: 0;
   }
 
-  .nav-trigger:hover,
-  .nav-trigger.open {
-    background: var(--bg-subtle);
-    color: var(--text);
-  }
-
-  .nav-trigger.active {
-    color: var(--primary);
-    background: var(--primary-soft);
-    font-weight: 600;
-  }
-
-  .nav-trigger :global(.chev) {
-    opacity: 0.65;
-    transition: transform 0.15s ease;
-  }
-
-  .nav-trigger :global(.chev.rotated) {
-    transform: rotate(180deg);
-  }
-
-  .dropdown-menu {
+  .info-popover {
     position: absolute;
     top: calc(100% + 8px);
     left: 0;
-    width: 310px;
+    width: min(380px, 70vw);
     background: var(--bg-elevated);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     box-shadow: var(--shadow-lg);
-    padding: 6px;
+    padding: 12px 14px;
     z-index: 60;
   }
 
-  .dropdown-menu::before {
-    content: "";
-    position: absolute;
-    top: -10px;
-    left: 0;
-    right: 0;
-    height: 10px;
-  }
-
-  .dropdown-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 7px 10px;
-    border-radius: var(--radius-sm);
-    margin-bottom: 4px;
-    background: var(--bg-subtle);
-    font-size: 12px;
-    transition: background 0.12s;
-  }
-
-  .dropdown-header:hover {
-    background: var(--bg-hover);
-  }
-
-  .dh-title {
-    font-weight: 600;
-    color: var(--text);
-  }
-
-  .dh-all {
-    color: var(--primary);
-    font-weight: 500;
-  }
-
-  .dropdown-list {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  .dropdown-item {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    padding: 8px 10px;
-    border-radius: var(--radius-sm);
-    transition: background 0.12s;
-  }
-
-  .dropdown-item:hover {
-    background: var(--bg-subtle);
-  }
-
-  .dropdown-item.active {
-    background: var(--primary-soft);
-  }
-
-  .di-icon {
-    width: 30px;
-    height: 30px;
-    border-radius: 7px;
-    background: var(--primary-soft);
-    color: var(--primary);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    margin-top: 1px;
-  }
-
-  .di-text {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
-
-  .di-name {
+  .info-desc {
+    margin: 0;
     font-size: 13px;
-    font-weight: 600;
-    color: var(--text);
-    line-height: 1.3;
-  }
-
-  .dropdown-item.active .di-name {
-    color: var(--primary);
-  }
-
-  .di-desc {
-    font-size: 11.5px;
-    color: var(--text-muted);
-    line-height: 1.35;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+    line-height: 1.55;
+    color: var(--text-secondary);
+    white-space: normal;
   }
 
   .topbar-right {
@@ -605,111 +500,6 @@
     align-items: center;
     gap: 6px;
     flex-shrink: 0;
-  }
-
-  .search-wrap {
-    position: relative;
-    width: 250px;
-    display: flex;
-    align-items: center;
-  }
-
-  .search-wrap :global(.search-icon) {
-    position: absolute;
-    left: 10px;
-    color: var(--text-muted);
-    pointer-events: none;
-  }
-
-  .search-input {
-    width: 100%;
-    padding: 6px 10px 6px 31px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border-strong);
-    background: var(--bg);
-    font-size: 13px;
-    color: var(--text);
-  }
-
-  .search-input:focus {
-    outline: none;
-    border-color: var(--primary);
-    box-shadow: 0 0 0 3px var(--primary-soft);
-  }
-
-  .search-dropdown {
-    position: absolute;
-    top: calc(100% + 6px);
-    right: 0;
-    width: min(360px, 88vw);
-    background: var(--bg-elevated);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    box-shadow: var(--shadow-lg);
-    padding: 6px;
-    z-index: 60;
-    max-height: 360px;
-    overflow-y: auto;
-  }
-
-  .search-empty {
-    padding: 14px;
-    text-align: center;
-    font-size: 13px;
-    color: var(--text-muted);
-  }
-
-  .search-result {
-    width: 100%;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 8px 10px;
-    border: none;
-    background: transparent;
-    border-radius: var(--radius-sm);
-    text-align: left;
-  }
-
-  .search-result:hover,
-  .search-result.active {
-    background: var(--primary-soft);
-  }
-
-  .search-result.active .sr-name {
-    color: var(--primary);
-  }
-
-  .sr-icon {
-    width: 30px;
-    height: 30px;
-    border-radius: 7px;
-    background: var(--primary-soft);
-    color: var(--primary);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-  }
-
-  .sr-text {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
-
-  .sr-name {
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--text);
-  }
-
-  .sr-desc {
-    font-size: 12px;
-    color: var(--text-muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 
   .history-active {
@@ -784,6 +574,13 @@
       color 0.12s;
   }
 
+  .more-menu-btn {
+    width: 100%;
+    border: none;
+    background: transparent;
+    text-align: left;
+  }
+
   .more-menu-item:hover {
     background: var(--bg-subtle);
     color: var(--text);
@@ -793,6 +590,10 @@
     background: var(--primary-soft);
     color: var(--primary);
     font-weight: 600;
+  }
+
+  .more-menu-item.copied {
+    color: var(--success);
   }
 
   .more-menu-item :global(.more-item-chev) {
@@ -838,10 +639,36 @@
     box-shadow: var(--shadow-sm);
   }
 
-  @media (max-width: 1140px) {
-    .search-wrap {
-      width: 150px;
-    }
+  .search-trigger {
+    gap: 6px;
+    border-color: var(--border);
+    background: var(--bg);
+    color: var(--text-secondary);
+  }
+
+  .search-trigger:hover,
+  .search-trigger.active {
+    border-color: var(--primary);
+    background: var(--primary-soft);
+    color: var(--primary);
+  }
+
+  .shortcut-kbd {
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 500;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+    line-height: 1.3;
+  }
+
+  .search-trigger.active .shortcut-kbd,
+  .search-trigger:hover .shortcut-kbd {
+    border-color: color-mix(in srgb, var(--primary) 30%, var(--border));
+    color: var(--primary);
   }
 
   @media (max-width: 960px) {
@@ -851,7 +678,7 @@
     .menu-btn {
       display: inline-flex;
     }
-    .desktop-nav,
+    .desktop-context,
     .desktop-only {
       display: none;
     }
@@ -862,27 +689,16 @@
       flex: 1;
       justify-content: flex-end;
     }
-    .search-wrap {
-      flex: 1;
-      max-width: 260px;
-      width: auto;
+    .search-trigger {
+      border-color: transparent;
+      background: transparent;
+      padding: 5px 7px;
     }
   }
 
   @media (max-width: 640px) {
-    .brand-name {
-      display: none;
-    }
     .hide-sm {
       display: none;
-    }
-    .search-dropdown {
-      position: fixed;
-      top: calc(var(--header-height) + 4px);
-      left: 12px;
-      right: 12px;
-      width: auto;
-      max-height: calc(100dvh - var(--header-height) - 24px);
     }
   }
 </style>

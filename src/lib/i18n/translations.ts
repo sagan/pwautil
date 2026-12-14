@@ -22,6 +22,9 @@ export const translations: Record<Locale, Record<string, string>> = {
     "nav.close": "关闭",
     "nav.more": "更多设置",
     "nav.dataManagement": "数据管理",
+    "nav.toolInfo": "工具说明",
+    "nav.viewAllHistory": "查看全部历史记录",
+    "nav.searchTools": "搜索或浏览全部工具",
 
     // Data Management
     "data.title": "数据管理",
@@ -1573,6 +1576,9 @@ export const translations: Record<Locale, Record<string, string>> = {
     "nav.close": "Close",
     "nav.more": "More settings",
     "nav.dataManagement": "Data Management",
+    "nav.toolInfo": "Tool info",
+    "nav.viewAllHistory": "View all history",
+    "nav.searchTools": "Search or browse all tools",
 
     // Data Management
     "data.title": "Data Management",

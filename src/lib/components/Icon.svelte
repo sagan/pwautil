@@ -450,6 +450,13 @@
     <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
   {:else if name === "activity"}
     <path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" />
+  {:else if name === "info"}
+    <circle cx="12" cy="12" r="10" />
+    <path d="M12 16v-4" />
+    <path d="M12 8h.01" />
+  {:else if name === "arrow-right"}
+    <path d="M5 12h14" />
+    <path d="m12 5 7 7-7 7" />
   {:else}
     <circle cx="12" cy="12" r="9" />
   {/if}

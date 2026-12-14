@@ -12,10 +12,12 @@
   import "./lib/pwa/pwa.svelte";
 
   let mobileMenuOpen = $state(false);
+  let toolHistoryOpen = $state(false);
   let scrollEl: HTMLElement | undefined = $state();
 
   $effect(() => {
     void router.navigationTick;
+    toolHistoryOpen = false;
     scrollEl?.scrollTo({ top: 0, behavior: "instant" });
   });
 
@@ -42,7 +44,11 @@
   <Sidebar mobileOpen={mobileMenuOpen} onclose={() => (mobileMenuOpen = false)} />
 
   <div class="app-main">
-    <Header onToggleMenu={() => (mobileMenuOpen = !mobileMenuOpen)} />
+    <Header
+      onToggleMenu={() => (mobileMenuOpen = !mobileMenuOpen)}
+      onOpenToolHistory={() => (toolHistoryOpen = !toolHistoryOpen)}
+      {toolHistoryOpen}
+    />
     <div class="app-scroll" bind:this={scrollEl}>
       <main class="content">
         {#if router.route.view === "home"}
@@ -50,7 +56,11 @@
         {:else if router.route.view === "category"}
           <CategoryView categoryId={router.route.categoryId} />
         {:else if router.route.view === "tool"}
-          <ToolView toolId={router.route.toolId} />
+          <ToolView
+            toolId={router.route.toolId}
+            historyOpen={toolHistoryOpen}
+            onHistoryOpenChange={(open) => (toolHistoryOpen = open)}
+          />
         {:else if router.route.view === "history"}
           <HistoryView />
         {:else if router.route.view === "data"}
