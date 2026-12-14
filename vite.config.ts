@@ -17,11 +17,13 @@ function readPkgVersion(pkgName: string): string {
  * `@superdoc/docx-engine` ships a pre-built, already-minified ~23 MB ESM bundle.
  * Parsing and re-minifying it through Rollup/esbuild spikes build RAM to >5 GB
  * (OOMing on Cloudflare Workers' 2 GB Node heap). Externalize it on build and
- * copy its pre-built ESM + worker assets directly into `dist/assets/docx-engine/`.
+ * copy its self-contained `dist-cdn` ESM + worker assets (which use SuperDoc's
+ * shared global Vue runtime and have no bare module specifiers) into
+ * `dist/assets/docx-engine/`.
  */
 function externalizeDocxEngine(): Plugin {
   const version = readPkgVersion("@superdoc/docx-engine");
-  const relDir = `assets/docx-engine/${version}`;
+  const relDir = `assets/docx-engine/${version}-cdn`;
   const publicUrl = `/${relDir}/docx-engine.es.js`;
   let outDir = "dist";
 
@@ -39,7 +41,7 @@ function externalizeDocxEngine(): Plugin {
       return null;
     },
     writeBundle() {
-      const srcDist = path.resolve("node_modules/@superdoc/docx-engine/dist");
+      const srcDist = path.resolve("node_modules/@superdoc/docx-engine/dist-cdn");
       const targetDir = path.resolve(outDir, relDir);
       fs.mkdirSync(targetDir, { recursive: true });
       fs.copyFileSync(
