@@ -90,6 +90,8 @@ export default defineConfig({
       "@jsquash/avif",
       "@jsquash/jxl",
       "@resvg/resvg-wasm",
+      "onnxruntime-web",
+      "ppu-paddle-ocr",
     ],
   },
   build: {
