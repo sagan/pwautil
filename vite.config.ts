@@ -66,6 +66,7 @@ export default defineConfig({
       "wasm-feature-detect",
     ],
     exclude: [
+      "7z-wasm",
       "@ffmpeg/ffmpeg",
       "@ffmpeg/util",
       "@jimp/wasm-webp",
