@@ -96,6 +96,7 @@ function runtimeAssetsManifest(): Plugin {
       const assetsDir = path.resolve(outDir, "assets");
       const archiveWasm: { url: string; sizeBytes: number }[] = [];
       const imageEditorWasm: { url: string; sizeBytes: number }[] = [];
+      const sqliteWasm: { url: string; sizeBytes: number }[] = [];
       const docxEngine: { url: string; sizeBytes: number }[] = [];
 
       if (fs.existsSync(assetsDir)) {
@@ -106,6 +107,8 @@ function runtimeAssetsManifest(): Plugin {
             const item = { url: `/assets/${entry.name}`, sizeBytes };
             if (entry.name.startsWith("7zz-")) {
               archiveWasm.push(item);
+            } else if (entry.name.startsWith("sqlite3")) {
+              sqliteWasm.push(item);
             } else {
               imageEditorWasm.push(item);
             }
@@ -131,11 +134,12 @@ function runtimeAssetsManifest(): Plugin {
 
       archiveWasm.sort((a, b) => a.url.localeCompare(b.url));
       imageEditorWasm.sort((a, b) => a.url.localeCompare(b.url));
+      sqliteWasm.sort((a, b) => a.url.localeCompare(b.url));
       docxEngine.sort((a, b) => a.url.localeCompare(b.url));
 
       fs.writeFileSync(
         path.resolve(outDir, "runtime-assets.json"),
-        JSON.stringify({ archiveWasm, imageEditorWasm, docxEngine }, null, 2),
+        JSON.stringify({ archiveWasm, imageEditorWasm, sqliteWasm, docxEngine }, null, 2),
       );
     },
   };
@@ -234,6 +238,7 @@ export default defineConfig({
       "@resvg/resvg-wasm",
       "onnxruntime-web",
       "ppu-paddle-ocr",
+      "@sqlite.org/sqlite-wasm",
     ],
   },
   build: {

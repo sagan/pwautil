@@ -457,6 +457,18 @@
   {:else if name === "arrow-right"}
     <path d="M5 12h14" />
     <path d="m12 5 7 7-7 7" />
+  {:else if name === "database"}
+    <ellipse cx="12" cy="5" rx="9" ry="3" />
+    <path d="M3 5v14a9 3 0 0 0 18 0V5" />
+    <path d="M3 12a9 3 0 0 0 18 0" />
+  {:else if name === "code"}
+    <polyline points="16 18 22 12 16 6" />
+    <polyline points="8 6 2 12 8 18" />
+  {:else if name === "zap"}
+    <path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" />
+  {:else if name === "columns"}
+    <rect width="18" height="18" x="3" y="3" rx="2" />
+    <path d="M12 3v18" />
   {:else}
     <circle cx="12" cy="12" r="9" />
   {/if}
