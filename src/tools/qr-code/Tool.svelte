@@ -7,6 +7,7 @@
   import { createToolParams } from "../../lib/router/router.svelte";
   import { historyStore } from "../../lib/storage/history.svelte";
   import { t } from "../../lib/i18n/i18n.svelte";
+  import { buildQrText, parseQrPayload, type QrContentType, type WifiSecurity } from "./qr-payload";
 
   type Mode = "generate" | "scan";
   type ErrorCorrection = "L" | "M" | "Q" | "H";
@@ -14,9 +15,37 @@
   const SAMPLE_TEXT = "https://pwautil.app";
   const MAX_QR_BYTES = 2953;
 
+  const QR_TYPES: { id: QrContentType; labelKey: string }[] = [
+    { id: "text", labelKey: "qr.typeText" },
+    { id: "wifi", labelKey: "qr.typeWifi" },
+    { id: "totp", labelKey: "qr.typeTotp" },
+    { id: "phone", labelKey: "qr.typePhone" },
+    { id: "sms", labelKey: "qr.typeSms" },
+    { id: "email", labelKey: "qr.typeEmail" },
+    { id: "bitcoin", labelKey: "qr.typeBitcoin" },
+  ];
+
   const params = createToolParams<{
     mode: Mode;
+    qrType: QrContentType;
     text: string;
+    wifiSec: WifiSecurity;
+    wifiSsid: string;
+    wifiPass: string;
+    wifiHidden: boolean;
+    totpIssuer: string;
+    totpAccount: string;
+    totpSecret: string;
+    phone: string;
+    smsPhone: string;
+    smsBody: string;
+    emailTo: string;
+    emailSubject: string;
+    emailBody: string;
+    btcAddress: string;
+    btcAmount: string;
+    btcLabel: string;
+    btcMessage: string;
     ec: ErrorCorrection;
     size: number;
     margin: number;
@@ -24,7 +53,25 @@
     bg: string;
   }>({
     mode: "generate",
+    qrType: "text",
     text: "",
+    wifiSec: "WPA",
+    wifiSsid: "",
+    wifiPass: "",
+    wifiHidden: false,
+    totpIssuer: "",
+    totpAccount: "",
+    totpSecret: "",
+    phone: "",
+    smsPhone: "",
+    smsBody: "",
+    emailTo: "",
+    emailSubject: "",
+    emailBody: "",
+    btcAddress: "",
+    btcAmount: "",
+    btcLabel: "",
+    btcMessage: "",
     ec: "M",
     size: 256,
     margin: 2,
@@ -40,15 +87,119 @@
   let selectedFile = $state<{ name: string; size: number; bytes: Uint8Array | null } | null>(null);
   let genFileInputEl = $state<HTMLInputElement | null>(null);
 
+  let generatedText = $derived(buildQrText(params.state));
   let qrPayload = $derived<string | QRCode.QRCodeSegment[] | null>(
     selectedFile
       ? selectedFile.bytes
         ? [{ data: selectedFile.bytes, mode: "byte" }]
         : null
-      : params.state.text || null,
+      : generatedText || null,
   );
-  let hasGenInput = $derived(Boolean(selectedFile || params.state.text));
+  let hasGenInput = $derived(Boolean(selectedFile || generatedText || hasActiveTypeFields()));
   let canExport = $derived(Boolean(qrPayload && !genError));
+
+  function hasActiveTypeFields(): boolean {
+    const s = params.state;
+    switch (s.qrType) {
+      case "wifi":
+        return Boolean(s.wifiSsid || s.wifiPass || s.wifiHidden);
+      case "totp":
+        return Boolean(s.totpSecret || s.totpIssuer || s.totpAccount);
+      case "phone":
+        return Boolean(s.phone);
+      case "sms":
+        return Boolean(s.smsPhone || s.smsBody);
+      case "email":
+        return Boolean(s.emailTo || s.emailSubject || s.emailBody);
+      case "bitcoin":
+        return Boolean(s.btcAddress || s.btcAmount || s.btcLabel || s.btcMessage);
+      case "text":
+      default:
+        return Boolean(s.text);
+    }
+  }
+
+  function fillSampleForType() {
+    clearGenFile();
+    genError = "";
+    const s = params.state;
+    switch (s.qrType) {
+      case "wifi":
+        s.wifiSec = "WPA";
+        s.wifiSsid = "HomeWiFi";
+        s.wifiPass = "secret123";
+        s.wifiHidden = false;
+        break;
+      case "totp":
+        s.totpIssuer = "Issuer";
+        s.totpAccount = "Account";
+        s.totpSecret = "BASE32SECRET";
+        break;
+      case "phone":
+        s.phone = "+81312345678";
+        break;
+      case "sms":
+        s.smsPhone = "+819012345678";
+        s.smsBody = "Hello there";
+        break;
+      case "email":
+        s.emailTo = "info@example.com";
+        s.emailSubject = "";
+        s.emailBody = "";
+        break;
+      case "bitcoin":
+        s.btcAddress = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa";
+        s.btcAmount = "0.01";
+        s.btcLabel = "";
+        s.btcMessage = "";
+        break;
+      case "text":
+      default:
+        s.text = SAMPLE_TEXT;
+        break;
+    }
+  }
+
+  function clearActiveType() {
+    clearGenFile();
+    genError = "";
+    const s = params.state;
+    switch (s.qrType) {
+      case "wifi":
+        s.wifiSec = "WPA";
+        s.wifiSsid = "";
+        s.wifiPass = "";
+        s.wifiHidden = false;
+        break;
+      case "totp":
+        s.totpIssuer = "";
+        s.totpAccount = "";
+        s.totpSecret = "";
+        break;
+      case "phone":
+        s.phone = "";
+        break;
+      case "sms":
+        s.smsPhone = "";
+        s.smsBody = "";
+        break;
+      case "email":
+        s.emailTo = "";
+        s.emailSubject = "";
+        s.emailBody = "";
+        break;
+      case "bitcoin":
+        s.btcAddress = "";
+        s.btcAmount = "";
+        s.btcLabel = "";
+        s.btcMessage = "";
+        break;
+      case "text":
+      default:
+        s.text = "";
+        break;
+    }
+  }
 
   // Scanner state
   let previewCanvas = $state<HTMLCanvasElement | null>(null);
@@ -95,10 +246,10 @@
       .then(() => {
         if (cancelled) return;
         genError = "";
-        const label = file ? file.name : params.state.text;
+        const label = file ? file.name : generatedText;
         historyStore.recordDebounced("qr-code", {
           summary: `${t("qr.tabGenerate")}: ${label.slice(0, 40)}`,
-          inputPreview: file ? `${file.name} (${formatBytes(file.size)})` : params.state.text,
+          inputPreview: file ? `${file.name} (${formatBytes(file.size)})` : generatedText,
           outputPreview: `${size}×${size}px (${params.state.ec})`,
           params: { ...params.state, ...(file ? { text: "" } : {}) },
         });
@@ -500,6 +651,8 @@
       return "";
     }
   });
+
+  let parsedScan = $derived(scanResult ? parseQrPayload(scanResult) : null);
 </script>
 
 <svelte:window onpaste={handlePaste} />
@@ -529,26 +682,10 @@
 
     {#if params.state.mode === "generate"}
       <div class="toolbar-spacer"></div>
-      <button
-        type="button"
-        class="btn btn-sm"
-        onclick={() => {
-          clearGenFile();
-          params.state.text = SAMPLE_TEXT;
-        }}
-      >
+      <button type="button" class="btn btn-sm" onclick={fillSampleForType}>
         {t("common.sample")}
       </button>
-      <button
-        type="button"
-        class="btn btn-sm"
-        disabled={!hasGenInput}
-        onclick={() => {
-          clearGenFile();
-          params.state.text = "";
-          genError = "";
-        }}
-      >
+      <button type="button" class="btn btn-sm" disabled={!hasGenInput} onclick={clearActiveType}>
         {t("common.clear")}
       </button>
     {/if}
@@ -567,14 +704,36 @@
           <span class="field-label">{selectedFile ? t("qr.fileInput") : t("common.input")}</span>
           <div class="action-row">
             <input bind:this={genFileInputEl} type="file" style="display: none" onchange={handleGenFileInput} />
-            <button type="button" class="btn btn-sm" onclick={() => genFileInputEl?.click()}>
-              {t("qr.selectFile")}
-            </button>
+            {#if params.state.qrType === "text" || selectedFile}
+              <button type="button" class="btn btn-sm" onclick={() => genFileInputEl?.click()}>
+                {t("qr.selectFile")}
+              </button>
+            {/if}
             {#if !selectedFile}
-              <CopyButton text={params.state.text} />
+              <CopyButton text={generatedText} />
             {/if}
           </div>
         </div>
+
+        <div class="qr-type-tabs" role="tablist">
+          {#each QR_TYPES as item}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!selectedFile && params.state.qrType === item.id}
+              class="qr-type-btn"
+              class:active={!selectedFile && params.state.qrType === item.id}
+              onclick={() => {
+                clearGenFile();
+                genError = "";
+                params.state.qrType = item.id;
+              }}
+            >
+              {t(item.labelKey)}
+            </button>
+          {/each}
+        </div>
+
         {#if selectedFile}
           <div class="file-card">
             <div class="file-info">
@@ -592,9 +751,186 @@
               {t("qr.clearFile")}
             </button>
           </div>
-        {:else}
+        {:else if params.state.qrType === "text"}
           <textarea class="textarea mono" placeholder={t("qr.inputPlaceholder")} bind:value={params.state.text}
           ></textarea>
+        {:else if params.state.qrType === "wifi"}
+          <div class="qr-form">
+            <label class="qr-field">
+              <span>{t("qr.wifiSecurity")}</span>
+              <select class="select" bind:value={params.state.wifiSec}>
+                <option value="WPA">{t("qr.wifiSecWpa")}</option>
+                <option value="WEP">{t("qr.wifiSecWep")}</option>
+                <option value="nopass">{t("qr.wifiSecNone")}</option>
+              </select>
+            </label>
+            <label class="qr-field">
+              <span>{t("qr.wifiSsid")}</span>
+              <input
+                class="input"
+                type="text"
+                placeholder={t("qr.wifiSsidPlaceholder")}
+                bind:value={params.state.wifiSsid}
+              />
+            </label>
+            {#if params.state.wifiSec !== "nopass"}
+              <label class="qr-field">
+                <span>{t("qr.wifiPassword")}</span>
+                <input
+                  class="input mono"
+                  type="text"
+                  placeholder={t("qr.wifiPasswordPlaceholder")}
+                  bind:value={params.state.wifiPass}
+                />
+              </label>
+            {/if}
+            <label class="qr-checkbox">
+              <input type="checkbox" bind:checked={params.state.wifiHidden} />
+              <span>{t("qr.wifiHidden")}</span>
+            </label>
+          </div>
+        {:else if params.state.qrType === "totp"}
+          <div class="qr-form">
+            <label class="qr-field">
+              <span>{t("qr.totpSecret")}</span>
+              <input
+                class="input mono"
+                type="text"
+                placeholder={t("qr.totpSecretPlaceholder")}
+                bind:value={params.state.totpSecret}
+              />
+            </label>
+            <div class="qr-form-row">
+              <label class="qr-field">
+                <span>{t("qr.totpIssuer")}</span>
+                <input
+                  class="input"
+                  type="text"
+                  placeholder={t("qr.totpIssuerPlaceholder")}
+                  bind:value={params.state.totpIssuer}
+                />
+              </label>
+              <label class="qr-field">
+                <span>{t("qr.totpAccount")}</span>
+                <input
+                  class="input"
+                  type="text"
+                  placeholder={t("qr.totpAccountPlaceholder")}
+                  bind:value={params.state.totpAccount}
+                />
+              </label>
+            </div>
+          </div>
+        {:else if params.state.qrType === "phone"}
+          <div class="qr-form">
+            <label class="qr-field">
+              <span>{t("qr.phoneNumber")}</span>
+              <input
+                class="input mono"
+                type="tel"
+                placeholder={t("qr.phonePlaceholder")}
+                bind:value={params.state.phone}
+              />
+            </label>
+          </div>
+        {:else if params.state.qrType === "sms"}
+          <div class="qr-form">
+            <label class="qr-field">
+              <span>{t("qr.smsPhone")}</span>
+              <input
+                class="input mono"
+                type="tel"
+                placeholder={t("qr.smsPhonePlaceholder")}
+                bind:value={params.state.smsPhone}
+              />
+            </label>
+            <label class="qr-field">
+              <span>{t("qr.smsBody")}</span>
+              <textarea
+                class="textarea qr-textarea-sm"
+                placeholder={t("qr.smsBodyPlaceholder")}
+                bind:value={params.state.smsBody}
+              ></textarea>
+            </label>
+          </div>
+        {:else if params.state.qrType === "email"}
+          <div class="qr-form">
+            <label class="qr-field">
+              <span>{t("qr.emailTo")}</span>
+              <input
+                class="input"
+                type="email"
+                placeholder={t("qr.emailToPlaceholder")}
+                bind:value={params.state.emailTo}
+              />
+            </label>
+            <label class="qr-field">
+              <span>{t("qr.emailSubject")}</span>
+              <input
+                class="input"
+                type="text"
+                placeholder={t("qr.emailSubjectPlaceholder")}
+                bind:value={params.state.emailSubject}
+              />
+            </label>
+            <label class="qr-field">
+              <span>{t("qr.emailBody")}</span>
+              <textarea
+                class="textarea qr-textarea-sm"
+                placeholder={t("qr.emailBodyPlaceholder")}
+                bind:value={params.state.emailBody}
+              ></textarea>
+            </label>
+          </div>
+        {:else if params.state.qrType === "bitcoin"}
+          <div class="qr-form">
+            <label class="qr-field">
+              <span>{t("qr.btcAddress")}</span>
+              <input
+                class="input mono"
+                type="text"
+                placeholder={t("qr.btcAddressPlaceholder")}
+                bind:value={params.state.btcAddress}
+              />
+            </label>
+            <div class="qr-form-row">
+              <label class="qr-field">
+                <span>{t("qr.btcAmount")}</span>
+                <input
+                  class="input mono"
+                  type="text"
+                  inputmode="decimal"
+                  placeholder={t("qr.btcAmountPlaceholder")}
+                  bind:value={params.state.btcAmount}
+                />
+              </label>
+              <label class="qr-field">
+                <span>{t("qr.btcLabel")}</span>
+                <input
+                  class="input"
+                  type="text"
+                  placeholder={t("qr.btcLabelPlaceholder")}
+                  bind:value={params.state.btcLabel}
+                />
+              </label>
+            </div>
+            <label class="qr-field">
+              <span>{t("qr.btcMessage")}</span>
+              <input
+                class="input"
+                type="text"
+                placeholder={t("qr.btcMessagePlaceholder")}
+                bind:value={params.state.btcMessage}
+              />
+            </label>
+          </div>
+        {/if}
+
+        {#if !selectedFile && params.state.qrType !== "text" && generatedText}
+          <div class="payload-preview">
+            <span class="payload-label">{t("qr.encodedContent")}</span>
+            <code class="payload-code mono">{generatedText}</code>
+          </div>
         {/if}
 
         <div class="options-grid">
@@ -730,7 +1066,12 @@
     {#if scanResult}
       <div class="result-box">
         <div class="field-header">
-          <span class="field-label">{t("qr.scanResult")}</span>
+          <div class="result-title-row">
+            <span class="field-label">{t("qr.scanResult")}</span>
+            {#if parsedScan}
+              <span class="badge">{t(parsedScan.typeLabelKey)}</span>
+            {/if}
+          </div>
           <div class="action-row">
             {#if detectedUrl}
               <a href={detectedUrl} target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">
@@ -741,7 +1082,29 @@
             <CopyButton text={scanResult} />
           </div>
         </div>
-        <pre class="result-text mono">{scanResult}</pre>
+
+        {#if parsedScan}
+          <div class="parsed-grid">
+            {#each parsedScan.fields as field}
+              <div class="parsed-item">
+                <span class="parsed-label">{t(field.labelKey)}</span>
+                <div class="parsed-value-row">
+                  <span class="parsed-value" class:mono={field.mono}>{field.value}</span>
+                  <CopyButton text={field.value} />
+                </div>
+              </div>
+            {/each}
+          </div>
+          <div class="raw-section">
+            <div class="raw-header">
+              <span class="raw-label">{t("qr.rawContent")}</span>
+              <CopyButton text={scanResult} />
+            </div>
+            <pre class="result-text mono">{scanResult}</pre>
+          </div>
+        {:else}
+          <pre class="result-text mono">{scanResult}</pre>
+        {/if}
       </div>
     {/if}
   {/if}
@@ -956,5 +1319,174 @@
     white-space: pre-wrap;
     word-break: break-all;
     user-select: all;
+  }
+
+  .qr-type-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .qr-type-btn {
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text-secondary);
+    padding: 5px 10px;
+    border-radius: var(--radius-sm);
+    font-size: 12px;
+    font-weight: 500;
+    transition:
+      background 0.15s,
+      border-color 0.15s,
+      color 0.15s;
+  }
+
+  .qr-type-btn:hover {
+    background: var(--bg-subtle);
+    color: var(--text);
+  }
+
+  .qr-type-btn.active {
+    background: var(--primary-soft);
+    border-color: var(--primary);
+    color: var(--primary);
+    font-weight: 600;
+  }
+
+  .qr-form {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+  }
+
+  .qr-form-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+
+  @media (max-width: 560px) {
+    .qr-form-row {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .qr-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  .qr-textarea-sm {
+    min-height: 84px;
+  }
+
+  .qr-checkbox {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--text);
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .qr-checkbox input[type="checkbox"] {
+    width: 15px;
+    height: 15px;
+    accent-color: var(--primary);
+    cursor: pointer;
+  }
+
+  .payload-preview {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 10px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+  }
+
+  .payload-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .payload-code {
+    font-size: 12px;
+    color: var(--text-secondary);
+    word-break: break-all;
+    user-select: all;
+  }
+
+  .result-title-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .parsed-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .parsed-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 10px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+  }
+
+  .parsed-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+  }
+
+  .parsed-value-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .parsed-value {
+    font-size: 13px;
+    color: var(--text);
+    word-break: break-all;
+    white-space: pre-wrap;
+    user-select: all;
+  }
+
+  .raw-section {
+    margin-top: 10px;
+  }
+
+  .raw-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .raw-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
   }
 </style>
