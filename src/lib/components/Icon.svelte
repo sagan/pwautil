@@ -415,6 +415,28 @@
   {:else if name === "send"}
     <path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z" />
     <path d="m21.854 2.147-10.94 10.939" />
+  {:else if name === "table"}
+    <path d="M12 3v18" />
+    <rect width="18" height="18" x="3" y="3" rx="2" />
+    <path d="M3 9h18" />
+    <path d="M3 15h18" />
+  {:else if name === "plus"}
+    <path d="M5 12h14" />
+    <path d="M12 5v14" />
+  {:else if name === "bold"}
+    <path d="M6 12h9a4 4 0 0 1 0 8H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h7a4 4 0 0 1 0 8" />
+  {:else if name === "align-left"}
+    <path d="M15 12H3" />
+    <path d="M17 18H3" />
+    <path d="M21 6H3" />
+  {:else if name === "align-center"}
+    <path d="M17 12H7" />
+    <path d="M19 18H5" />
+    <path d="M21 6H3" />
+  {:else if name === "align-right"}
+    <path d="M21 12H9" />
+    <path d="M21 18H7" />
+    <path d="M21 6H3" />
   {:else}
     <circle cx="12" cy="12" r="9" />
   {/if}

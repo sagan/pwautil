@@ -30,9 +30,12 @@
     "@jimp/wasm-webp": "^2.3.0",
     "7z-wasm": "^1.2.0",
     "jimp": "^2.3.0",
+    "jspreadsheet-ce": "^5.0.4",
     "jsqr": "^1.4.0",
     "opencc-js": "^1.4.2",
     "pinyin-pro": "^3.29.5",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "tabularjs": "^2.2.0",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   }
 }
