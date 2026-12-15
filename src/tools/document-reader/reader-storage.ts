@@ -382,10 +382,13 @@ export function loadReaderSettings(): ReaderSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_READER_SETTINGS };
-    const parsed = JSON.parse(raw) as Partial<ReaderSettings>;
+    const parsed = JSON.parse(raw) as Partial<ReaderSettings> & { marginX?: number };
+    const legacyMarginX = typeof parsed.marginX === "number" ? parsed.marginX : undefined;
     return {
       ...DEFAULT_READER_SETTINGS,
       ...parsed,
+      marginLeft: parsed.marginLeft ?? legacyMarginX ?? DEFAULT_READER_SETTINGS.marginLeft,
+      marginRight: parsed.marginRight ?? legacyMarginX ?? DEFAULT_READER_SETTINGS.marginRight,
     };
   } catch {
     return { ...DEFAULT_READER_SETTINGS };

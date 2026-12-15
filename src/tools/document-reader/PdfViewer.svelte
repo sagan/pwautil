@@ -64,6 +64,8 @@
   let touchStartTime = 0;
   let lastTouchHandledAt = 0;
   let lastWheelTurnAt = 0;
+  let turnAnimClass = $state("");
+  let turnAnimTimer: ReturnType<typeof setTimeout> | null = null;
 
   let palette = $derived(READER_THEMES[settings.theme]);
   let canvasFilter = $derived.by(() => {
@@ -136,8 +138,10 @@
   }
 
   function computeScale(pageWidth: number, pageHeight: number): number {
-    const cw = Math.max(240, (containerEl?.clientWidth || window.innerWidth) - 24);
-    const ch = Math.max(240, (containerEl?.clientHeight || window.innerHeight) - 24);
+    const padX = settings.marginLeft + settings.marginRight;
+    const padY = settings.marginTop + settings.marginBottom;
+    const cw = Math.max(200, (containerEl?.clientWidth || window.innerWidth) - padX);
+    const ch = Math.max(200, (containerEl?.clientHeight || window.innerHeight) - padY);
 
     if (settings.pdfFit === "fit-page") {
       return Math.min(cw / pageWidth, ch / pageHeight);
@@ -485,8 +489,16 @@
     const flow = settings.flow;
     const fit = settings.pdfFit;
     const scale = settings.pdfScale;
+    const mt = settings.marginTop;
+    const mb = settings.marginBottom;
+    const ml = settings.marginLeft;
+    const mr = settings.marginRight;
     void fit;
     void scale;
+    void mt;
+    void mb;
+    void ml;
+    void mr;
     if (!pdfDoc || totalPages === 0) return;
 
     if (flow === "scroll") {
@@ -509,6 +521,7 @@
     destroyed = true;
     if (resizeTimer) clearTimeout(resizeTimer);
     if (scrollTimer) clearTimeout(scrollTimer);
+    if (turnAnimTimer) clearTimeout(turnAnimTimer);
     scrollObserver?.disconnect();
     resizeObserver?.disconnect();
     try {
@@ -523,17 +536,34 @@
     }
   });
 
+  function triggerPageTurnAnim(dir: "prev" | "next") {
+    if (settings.pageTurnAnimation === "none" || settings.pageTurnDuration <= 0) return;
+    if (turnAnimTimer) clearTimeout(turnAnimTimer);
+    turnAnimClass = "";
+    requestAnimationFrame(() => {
+      turnAnimClass =
+        settings.pageTurnAnimation === "fade"
+          ? "anim-fade"
+          : dir === "next"
+            ? "anim-slide-next"
+            : "anim-slide-prev";
+      turnAnimTimer = setTimeout(() => {
+        turnAnimClass = "";
+      }, settings.pageTurnDuration + 30);
+    });
+  }
+
   export async function prevPage() {
     if (currentPage <= 1) return;
-    await goToPage(currentPage - 1);
+    await goToPage(currentPage - 1, "prev");
   }
 
   export async function nextPage() {
     if (currentPage >= totalPages) return;
-    await goToPage(currentPage + 1);
+    await goToPage(currentPage + 1, "next");
   }
 
-  export async function goToPage(pageNum: number) {
+  export async function goToPage(pageNum: number, animDir?: "prev" | "next") {
     if (!pdfDoc || totalPages === 0) return;
     const target = Math.max(1, Math.min(totalPages, Math.round(pageNum)));
     currentPage = target;
@@ -543,6 +573,7 @@
     } else {
       containerEl?.scrollTo({ top: 0, behavior: "instant" });
       await renderSinglePage(target);
+      if (animDir) triggerPageTurnAnim(animDir);
     }
   }
 
@@ -625,6 +656,10 @@
   class="pdf-stage"
   class:is-scroll={settings.flow === "scroll"}
   style:background={palette.bg}
+  style:padding-top="{settings.marginTop}px"
+  style:padding-bottom="{settings.marginBottom}px"
+  style:padding-left="{settings.marginLeft}px"
+  style:padding-right="{settings.marginRight}px"
   bind:this={containerEl}
   onscroll={handleScrollContainer}
   onwheel={handleWheel}
@@ -633,7 +668,10 @@
   onclick={handleClick}
 >
   {#if settings.flow === "paginated"}
-    <div class="pdf-single-wrap">
+    <div
+      class="pdf-single-wrap {turnAnimClass}"
+      style:--turn-duration="{settings.pageTurnDuration}ms"
+    >
       <canvas
         bind:this={singleCanvasEl}
         class="pdf-canvas"
@@ -671,7 +709,6 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    padding: 12px;
     -webkit-overflow-scrolling: touch;
   }
 
@@ -681,6 +718,49 @@
     display: flex;
     align-items: center;
     justify-content: center;
+  }
+
+  .pdf-single-wrap.anim-slide-next {
+    animation: pdfSlideNext var(--turn-duration, 220ms) cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .pdf-single-wrap.anim-slide-prev {
+    animation: pdfSlidePrev var(--turn-duration, 220ms) cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .pdf-single-wrap.anim-fade {
+    animation: pdfFade var(--turn-duration, 220ms) ease-out;
+  }
+
+  @keyframes pdfSlideNext {
+    from {
+      transform: translateX(32px);
+      opacity: 0.7;
+    }
+    to {
+      transform: translateX(0);
+      opacity: 1;
+    }
+  }
+
+  @keyframes pdfSlidePrev {
+    from {
+      transform: translateX(-32px);
+      opacity: 0.7;
+    }
+    to {
+      transform: translateX(0);
+      opacity: 1;
+    }
+  }
+
+  @keyframes pdfFade {
+    from {
+      opacity: 0.25;
+    }
+    to {
+      opacity: 1;
+    }
   }
 
   .pdf-scroll-list {

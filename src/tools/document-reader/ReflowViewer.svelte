@@ -36,13 +36,16 @@
   let scrollContainerEl: HTMLDivElement | undefined = $state();
 
   let pageWidth = $state(320);
-  let columnGap = $derived(Math.max(24, settings.marginX * 2));
+  let columnGap = $derived(Math.max(24, settings.marginLeft + settings.marginRight));
   let stride = $derived(Math.max(1, pageWidth + columnGap));
   let pageIndex = $state(0);
   let totalPages = $state(1);
   let lastRatio = 0;
   let initialized = false;
   let disableTransition = $state(true);
+  let fadeAnimKey = $state(0);
+  let fadeActive = $state(false);
+  let fadeTimer: ReturnType<typeof setTimeout> | null = null;
 
   let resizeObserver: ResizeObserver | null = null;
   let recalcTimer: ReturnType<typeof setTimeout> | null = null;
@@ -129,7 +132,7 @@
   async function measurePagination(restoreFromRatio = false) {
     if (settings.flow !== "paginated" || !viewportEl || !pagedContentEl) return;
     disableTransition = true;
-    const innerWidth = Math.max(200, viewportEl.clientWidth - settings.marginX * 2);
+    const innerWidth = Math.max(200, viewportEl.clientWidth - settings.marginLeft - settings.marginRight);
     pageWidth = innerWidth;
     await tick();
 
@@ -302,12 +305,20 @@
     const flow = settings.flow;
     const fs = settings.fontSize;
     const lh = settings.lineHeight;
+    const ps = settings.paragraphSpacing;
     const ff = settings.fontFamily;
-    const mx = settings.marginX;
+    const mt = settings.marginTop;
+    const mb = settings.marginBottom;
+    const ml = settings.marginLeft;
+    const mr = settings.marginRight;
     void fs;
     void lh;
+    void ps;
     void ff;
-    void mx;
+    void mt;
+    void mb;
+    void ml;
+    void mr;
     void html;
 
     if (!initialized) return;
@@ -329,18 +340,39 @@
   onDestroy(() => {
     if (recalcTimer) clearTimeout(recalcTimer);
     if (scrollTimer) clearTimeout(scrollTimer);
+    if (fadeTimer) clearTimeout(fadeTimer);
     resizeObserver?.disconnect();
+  });
+
+  function triggerFadeAnim() {
+    if (settings.pageTurnAnimation !== "fade" || settings.pageTurnDuration <= 0) return;
+    if (fadeTimer) clearTimeout(fadeTimer);
+    fadeActive = false;
+    fadeAnimKey += 1;
+    requestAnimationFrame(() => {
+      fadeActive = true;
+      fadeTimer = setTimeout(() => {
+        fadeActive = false;
+      }, settings.pageTurnDuration + 30);
+    });
+  }
+
+  let effectiveSlideTransition = $derived.by(() => {
+    if (disableTransition) return "none";
+    if (settings.pageTurnAnimation !== "slide" || settings.pageTurnDuration <= 0) return "none";
+    return `transform ${settings.pageTurnDuration}ms cubic-bezier(0.22, 1, 0.36, 1)`;
   });
 
   export function prevPage() {
     if (settings.flow === "paginated") {
       if (pageIndex <= 0) return;
       pageIndex -= 1;
+      triggerFadeAnim();
       emitPagedProgress();
     } else if (scrollContainerEl) {
       scrollContainerEl.scrollBy({
         top: -scrollContainerEl.clientHeight * 0.85,
-        behavior: "smooth",
+        behavior: settings.pageTurnAnimation === "none" ? "instant" : "smooth",
       });
     }
   }
@@ -349,11 +381,12 @@
     if (settings.flow === "paginated") {
       if (pageIndex >= totalPages - 1) return;
       pageIndex += 1;
+      triggerFadeAnim();
       emitPagedProgress();
     } else if (scrollContainerEl) {
       scrollContainerEl.scrollBy({
         top: scrollContainerEl.clientHeight * 0.85,
-        behavior: "smooth",
+        behavior: settings.pageTurnAnimation === "none" ? "instant" : "smooth",
       });
     }
   }
@@ -536,8 +569,10 @@
     bind:this={viewportEl}
     style:background={palette.bg}
     style:color={palette.text}
-    style:padding-left="{settings.marginX}px"
-    style:padding-right="{settings.marginX}px"
+    style:padding-top="{settings.marginTop}px"
+    style:padding-bottom="{settings.marginBottom}px"
+    style:padding-left="{settings.marginLeft}px"
+    style:padding-right="{settings.marginRight}px"
     onwheel={handlePagedWheel}
     ontouchstart={handleTouchStart}
     ontouchend={handleTouchEnd}
@@ -545,7 +580,8 @@
   >
     <div
       class="reflow-paged-content reader-prose"
-      class:no-transition={disableTransition}
+      class:fade-turn={fadeActive}
+      data-fade-key={fadeAnimKey}
       bind:this={pagedContentEl}
       style:font-size="{settings.fontSize}px"
       style:line-height={settings.lineHeight}
@@ -553,6 +589,9 @@
       style:column-width="{pageWidth}px"
       style:column-gap="{columnGap}px"
       style:transform="translateX(-{pageIndex * stride}px)"
+      style:transition={effectiveSlideTransition}
+      style:--turn-duration="{settings.pageTurnDuration}ms"
+      style:--reader-paragraph-spacing="{settings.paragraphSpacing}em"
       style:--reader-accent={palette.accent}
       style:--reader-border={palette.border}
       style:--reader-muted={palette.muted}
@@ -579,8 +618,11 @@
       style:font-size="{settings.fontSize}px"
       style:line-height={settings.lineHeight}
       style:font-family={fontCss}
-      style:padding-left="{settings.marginX}px"
-      style:padding-right="{settings.marginX}px"
+      style:padding-top="{Math.max(12, settings.marginTop)}px"
+      style:padding-bottom="{Math.max(48, settings.marginBottom + 36)}px"
+      style:padding-left="{settings.marginLeft}px"
+      style:padding-right="{settings.marginRight}px"
+      style:--reader-paragraph-spacing="{settings.paragraphSpacing}em"
       style:--reader-accent={palette.accent}
       style:--reader-border={palette.border}
       style:--reader-muted={palette.muted}
@@ -596,8 +638,6 @@
     width: 100%;
     height: 100%;
     overflow: hidden;
-    padding-top: 16px;
-    padding-bottom: 16px;
     position: relative;
     user-select: text;
     touch-action: pan-y;
@@ -606,12 +646,20 @@
   .reflow-paged-content {
     height: 100%;
     column-fill: auto;
-    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
-    will-change: transform;
+    will-change: transform, opacity;
   }
 
-  .reflow-paged-content.no-transition {
-    transition: none;
+  .reflow-paged-content.fade-turn {
+    animation: reflowFadeIn var(--turn-duration, 200ms) ease-out;
+  }
+
+  @keyframes reflowFadeIn {
+    from {
+      opacity: 0.25;
+    }
+    to {
+      opacity: 1;
+    }
   }
 
   .reflow-scroll-viewport {
@@ -657,7 +705,7 @@
   }
 
   .reader-prose :global(p) {
-    margin: 0 0 0.85em;
+    margin: 0 0 var(--reader-paragraph-spacing, 0.85em);
     text-align: justify;
   }
 

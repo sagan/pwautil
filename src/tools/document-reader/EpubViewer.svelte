@@ -56,6 +56,8 @@
   let touchStartTime = 0;
   let lastTouchHandledAt = 0;
   let lastWheelTurnAt = 0;
+  let turnAnimClass = $state("");
+  let turnAnimTimer: ReturnType<typeof setTimeout> | null = null;
 
   function flattenToc(items: NavItem[], level = 0): TocItem[] {
     return items.map((item, idx) => {
@@ -93,12 +95,16 @@
         color: `${palette.text} !important`,
         "font-family": `${fontCss} !important`,
         "line-height": `${s.lineHeight} !important`,
-        "padding-left": `${s.marginX}px !important`,
-        "padding-right": `${s.marginX}px !important`,
-        "padding-top": "12px !important",
-        "padding-bottom": "24px !important",
+        "padding-left": `${s.marginLeft}px !important`,
+        "padding-right": `${s.marginRight}px !important`,
+        "padding-top": `${s.marginTop}px !important`,
+        "padding-bottom": `${s.marginBottom}px !important`,
         "box-sizing": "border-box !important",
         "word-break": "break-word !important",
+      },
+      p: {
+        "margin-top": "0 !important",
+        "margin-bottom": `${s.paragraphSpacing}em !important`,
       },
       "p, div, span, li, blockquote, dd, dt": {
         color: `${palette.text} !important`,
@@ -393,6 +399,7 @@
   onDestroy(() => {
     destroyed = true;
     if (resizeTimer) clearTimeout(resizeTimer);
+    if (turnAnimTimer) clearTimeout(turnAnimTimer);
     resizeObserver?.disconnect();
     try {
       rendition?.destroy();
@@ -406,10 +413,28 @@
     }
   });
 
+  function triggerPageTurnAnim(dir: "prev" | "next") {
+    if (settings.pageTurnAnimation === "none" || settings.pageTurnDuration <= 0) return;
+    if (turnAnimTimer) clearTimeout(turnAnimTimer);
+    turnAnimClass = "";
+    requestAnimationFrame(() => {
+      turnAnimClass =
+        settings.pageTurnAnimation === "fade"
+          ? "anim-fade"
+          : dir === "next"
+            ? "anim-slide-next"
+            : "anim-slide-prev";
+      turnAnimTimer = setTimeout(() => {
+        turnAnimClass = "";
+      }, settings.pageTurnDuration + 30);
+    });
+  }
+
   export async function prevPage() {
     if (!rendition) return;
     try {
       await rendition.prev();
+      triggerPageTurnAnim("prev");
     } catch {
       // ignore boundary
     }
@@ -419,6 +444,7 @@
     if (!rendition) return;
     try {
       await rendition.next();
+      triggerPageTurnAnim("next");
     } catch {
       // ignore boundary
     }
@@ -561,7 +587,12 @@
   }
 </script>
 
-<div class="epub-stage" bind:this={hostEl} onwheel={handleHostWheel}></div>
+<div
+  class="epub-stage {turnAnimClass}"
+  style:--turn-duration="{settings.pageTurnDuration}ms"
+  bind:this={hostEl}
+  onwheel={handleHostWheel}
+></div>
 
 <style>
   .epub-stage {
@@ -569,5 +600,48 @@
     height: 100%;
     overflow: hidden;
     position: relative;
+  }
+
+  .epub-stage.anim-slide-next {
+    animation: epubSlideNext var(--turn-duration, 220ms) cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .epub-stage.anim-slide-prev {
+    animation: epubSlidePrev var(--turn-duration, 220ms) cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .epub-stage.anim-fade {
+    animation: epubFade var(--turn-duration, 220ms) ease-out;
+  }
+
+  @keyframes epubSlideNext {
+    from {
+      transform: translateX(28px);
+      opacity: 0.72;
+    }
+    to {
+      transform: translateX(0);
+      opacity: 1;
+    }
+  }
+
+  @keyframes epubSlidePrev {
+    from {
+      transform: translateX(-28px);
+      opacity: 0.72;
+    }
+    to {
+      transform: translateX(0);
+      opacity: 1;
+    }
+  }
+
+  @keyframes epubFade {
+    from {
+      opacity: 0.25;
+    }
+    to {
+      opacity: 1;
+    }
   }
 </style>

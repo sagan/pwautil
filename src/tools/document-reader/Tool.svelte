@@ -35,10 +35,12 @@
     updateBookProgress,
   } from "./reader-storage";
   import {
+    DEFAULT_READER_SETTINGS,
     READER_THEMES,
     type Bookmark,
     type DocumentFormat,
     type FontFamilyId,
+    type PageTurnAnimation,
     type ReaderBookRecord,
     type ReaderSettings,
     type ReaderThemeId,
@@ -51,6 +53,7 @@
   const TOOL_ID = "document-reader";
   const THEME_ORDER: ReaderThemeId[] = ["light", "sepia", "green", "dark", "oled"];
   const FONT_ORDER: FontFamilyId[] = ["serif", "sans", "kai", "mono"];
+  const ANIM_ORDER: PageTurnAnimation[] = ["slide", "fade", "none"];
 
   const hasFsa = supportsFileSystemAccess();
   const hasOpfs = supportsOpfs();
@@ -91,8 +94,10 @@
   let savingOpfs = $state(false);
   let isDragging = $state(false);
   let hudVisible = $state(true);
-  let isImmersive = $state(false);
+  let isBrowserFullscreen = $state(false);
   let activeDrawer = $state<"none" | "toc" | "bookmarks" | "settings" | "search">("none");
+  let settingsTab = $state<"appearance" | "layout">("appearance");
+  let shelfSettingsOpen = $state(false);
   let errorMsg = $state("");
   let toastMsg = $state("");
   let clockText = $state("");
@@ -490,7 +495,7 @@
         // ignore
       }
     }
-    isImmersive = false;
+    isBrowserFullscreen = false;
     activeBookId = null;
     activeFormat = null;
     activeBuffer = null;
@@ -618,26 +623,27 @@
     hudVisible = false;
   }
 
-  async function toggleImmersive() {
-    isImmersive = !isImmersive;
-    if (isImmersive) {
+  async function toggleBrowserFullscreen() {
+    if (!document.fullscreenElement) {
       hudVisible = false;
       try {
-        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        if (document.documentElement.requestFullscreen) {
           await document.documentElement.requestFullscreen();
         }
       } catch {
-        // Fallback to CSS fixed fullscreen on mobile / iOS
+        // Ignore fullscreen rejection
       }
     } else {
       try {
-        if (document.fullscreenElement) {
-          await document.exitFullscreen();
-        }
+        await document.exitFullscreen();
       } catch {
         // ignore
       }
     }
+  }
+
+  function handleFullscreenChange() {
+    isBrowserFullscreen = Boolean(document.fullscreenElement);
   }
 
   async function handleDrop(e: DragEvent) {
@@ -762,7 +768,12 @@
   }
 
   function handleWindowKeydown(e: KeyboardEvent) {
-    if (!isReading) return;
+    if (!isReading) {
+      if (e.key === "Escape" && shelfSettingsOpen) {
+        shelfSettingsOpen = false;
+      }
+      return;
+    }
 
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
       e.preventDefault();
@@ -785,8 +796,6 @@
     if (e.key === "Escape") {
       if (activeDrawer !== "none") {
         activeDrawer = "none";
-      } else if (isImmersive) {
-        void toggleImmersive();
       }
       return;
     }
@@ -826,6 +835,8 @@
   onMount(async () => {
     updateClock();
     clockTimer = setInterval(updateClock, 30000);
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+    isBrowserFullscreen = Boolean(document.fullscreenElement);
 
     await refreshShelf();
     loadingShelf = false;
@@ -848,6 +859,7 @@
     if (clockTimer) clearInterval(clockTimer);
     if (toastTimer) clearTimeout(toastTimer);
     if (progressSaveTimer) clearTimeout(progressSaveTimer);
+    document.removeEventListener("fullscreenchange", handleFullscreenChange);
     void flushPendingProgress();
   });
 </script>
@@ -862,10 +874,388 @@
   onchange={handleFileInputChange}
 />
 
+{#snippet settingsSheetContent(onClose: () => void)}
+  <div class="drawer-head">
+    <div class="sheet-tabs" role="tablist">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={settingsTab === "appearance"}
+        class="sheet-tab"
+        class:active={settingsTab === "appearance"}
+        onclick={() => (settingsTab = "appearance")}
+      >
+        {t("reader.tabAppearance")}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={settingsTab === "layout"}
+        class="sheet-tab"
+        class:active={settingsTab === "layout"}
+        onclick={() => (settingsTab = "layout")}
+      >
+        {t("reader.tabLayoutAnim")}
+      </button>
+    </div>
+    <button type="button" class="hud-icon-btn" onclick={onClose} aria-label={t("nav.close")}>
+      <Icon name="x" size={18} />
+    </button>
+  </div>
+  <div class="sheet-body">
+    {#if settingsTab === "appearance"}
+      <!-- Theme swatches -->
+      <div class="setting-group">
+        <span class="setting-label">{t("reader.theme")}</span>
+        <div class="theme-swatches">
+          {#each THEME_ORDER as tid}
+            {@const p = READER_THEMES[tid]}
+            <button
+              type="button"
+              class="theme-swatch"
+              class:active={settings.theme === tid}
+              style:background={p.bg}
+              style:color={p.text}
+              style:border-color={settings.theme === tid ? p.accent : p.border}
+              onclick={() => updateSettings({ theme: tid })}
+            >
+              {t(`reader.theme.${tid}`)}
+            </button>
+          {/each}
+        </div>
+      </div>
+
+      <!-- Brightness -->
+      <div class="setting-group">
+        <div class="setting-row-head">
+          <span class="setting-label">{t("reader.brightness")}</span>
+          <span class="setting-val">{settings.brightness}%</span>
+        </div>
+        <input
+          type="range"
+          min="30"
+          max="100"
+          step="5"
+          value={settings.brightness}
+          oninput={(e) =>
+            updateSettings({ brightness: Number((e.currentTarget as HTMLInputElement).value) })}
+        />
+      </div>
+
+      {#if activeFormat === "pdf"}
+        <!-- PDF Zoom & Fit -->
+        <div class="setting-group">
+          <span class="setting-label">{t("reader.pdfFit")}</span>
+          <div class="seg-group">
+            <button
+              type="button"
+              class="seg-btn"
+              class:active={settings.pdfFit === "fit-width"}
+              onclick={() => updateSettings({ pdfFit: "fit-width" })}
+            >
+              {t("reader.pdfFitWidth")}
+            </button>
+            <button
+              type="button"
+              class="seg-btn"
+              class:active={settings.pdfFit === "fit-page"}
+              onclick={() => updateSettings({ pdfFit: "fit-page" })}
+            >
+              {t("reader.pdfFitPage")}
+            </button>
+            <button
+              type="button"
+              class="seg-btn"
+              class:active={settings.pdfFit === "custom"}
+              onclick={() => updateSettings({ pdfFit: "custom" })}
+            >
+              {Math.round(settings.pdfScale * 100)}%
+            </button>
+          </div>
+        </div>
+
+        {#if settings.pdfFit === "custom"}
+          <div class="setting-group">
+            <div class="setting-row-head">
+              <span class="setting-label">{t("reader.pdfZoom")}</span>
+              <span class="setting-val">{Math.round(settings.pdfScale * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              min="0.5"
+              max="3"
+              step="0.1"
+              value={settings.pdfScale}
+              oninput={(e) =>
+                updateSettings({ pdfScale: Number((e.currentTarget as HTMLInputElement).value) })}
+            />
+          </div>
+        {/if}
+
+        <div class="setting-group inline">
+          <span class="setting-label">{t("reader.pdfNightFilter")}</span>
+          <label class="switch">
+            <input
+              type="checkbox"
+              checked={settings.pdfNightFilter}
+              onchange={(e) =>
+                updateSettings({ pdfNightFilter: (e.currentTarget as HTMLInputElement).checked })}
+            />
+            <span>{settings.pdfNightFilter ? t("reader.on") : t("reader.off")}</span>
+          </label>
+        </div>
+      {:else}
+        <!-- Typography for EPUB / DOCX / TXT / MD -->
+        <div class="setting-group">
+          <div class="setting-row-head">
+            <span class="setting-label">{t("reader.fontSize")}</span>
+            <span class="setting-val">{settings.fontSize}px</span>
+          </div>
+          <div class="stepper-row">
+            <button
+              type="button"
+              class="seg-btn"
+              onclick={() => updateSettings({ fontSize: Math.max(12, settings.fontSize - 1) })}
+            >
+              A-
+            </button>
+            <input
+              type="range"
+              min="12"
+              max="32"
+              step="1"
+              value={settings.fontSize}
+              oninput={(e) =>
+                updateSettings({ fontSize: Number((e.currentTarget as HTMLInputElement).value) })}
+            />
+            <button
+              type="button"
+              class="seg-btn"
+              onclick={() => updateSettings({ fontSize: Math.min(32, settings.fontSize + 1) })}
+            >
+              A+
+            </button>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-row-head">
+            <span class="setting-label">{t("reader.lineHeight")}</span>
+            <span class="setting-val">{settings.lineHeight.toFixed(2)}</span>
+          </div>
+          <input
+            type="range"
+            min="1.2"
+            max="2.4"
+            step="0.05"
+            value={settings.lineHeight}
+            oninput={(e) =>
+              updateSettings({ lineHeight: Number((e.currentTarget as HTMLInputElement).value) })}
+          />
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-row-head">
+            <span class="setting-label">{t("reader.paragraphSpacing")}</span>
+            <span class="setting-val">{settings.paragraphSpacing.toFixed(2)}em</span>
+          </div>
+          <input
+            type="range"
+            min="0"
+            max="2.5"
+            step="0.1"
+            value={settings.paragraphSpacing}
+            oninput={(e) =>
+              updateSettings({ paragraphSpacing: Number((e.currentTarget as HTMLInputElement).value) })}
+          />
+        </div>
+
+        <div class="setting-group">
+          <span class="setting-label">{t("reader.fontFamily")}</span>
+          <div class="seg-group">
+            {#each FONT_ORDER as fid}
+              <button
+                type="button"
+                class="seg-btn"
+                class:active={settings.fontFamily === fid}
+                onclick={() => updateSettings({ fontFamily: fid })}
+              >
+                {t(`reader.font.${fid}`)}
+              </button>
+            {/each}
+          </div>
+        </div>
+      {/if}
+
+      <!-- Reading Flow -->
+      <div class="setting-group">
+        <span class="setting-label">{t("reader.readingMode")}</span>
+        <div class="seg-group">
+          <button
+            type="button"
+            class="seg-btn"
+            class:active={settings.flow === "paginated"}
+            onclick={() => updateSettings({ flow: "paginated" })}
+          >
+            {t("reader.flowPaginated")}
+          </button>
+          <button
+            type="button"
+            class="seg-btn"
+            class:active={settings.flow === "scroll"}
+            onclick={() => updateSettings({ flow: "scroll" })}
+          >
+            {t("reader.flowScroll")}
+          </button>
+        </div>
+      </div>
+    {:else}
+      <!-- Page Turn Animation -->
+      <div class="setting-group">
+        <span class="setting-label">{t("reader.pageTurnAnim")}</span>
+        <div class="seg-group">
+          {#each ANIM_ORDER as animId}
+            <button
+              type="button"
+              class="seg-btn"
+              class:active={settings.pageTurnAnimation === animId}
+              onclick={() => updateSettings({ pageTurnAnimation: animId })}
+            >
+              {t(`reader.anim.${animId}`)}
+            </button>
+          {/each}
+        </div>
+      </div>
+
+      {#if settings.pageTurnAnimation !== "none"}
+        <div class="setting-group">
+          <div class="setting-row-head">
+            <span class="setting-label">{t("reader.animDuration")}</span>
+            <span class="setting-val">{settings.pageTurnDuration}ms</span>
+          </div>
+          <input
+            type="range"
+            min="60"
+            max="600"
+            step="20"
+            value={settings.pageTurnDuration}
+            oninput={(e) =>
+              updateSettings({ pageTurnDuration: Number((e.currentTarget as HTMLInputElement).value) })}
+          />
+        </div>
+      {/if}
+
+      <!-- Page Margins (Top / Bottom / Left / Right) -->
+      <div class="setting-group">
+        <div class="setting-row-head">
+          <span class="setting-label">{t("reader.pageMargins")}</span>
+          <button
+            type="button"
+            class="sheet-mini-btn"
+            onclick={() =>
+              updateSettings({
+                marginTop: DEFAULT_READER_SETTINGS.marginTop,
+                marginBottom: DEFAULT_READER_SETTINGS.marginBottom,
+                marginLeft: DEFAULT_READER_SETTINGS.marginLeft,
+                marginRight: DEFAULT_READER_SETTINGS.marginRight,
+                paragraphSpacing: DEFAULT_READER_SETTINGS.paragraphSpacing,
+              })}
+          >
+            {t("reader.resetDefault")}
+          </button>
+        </div>
+
+        <div class="margin-grid">
+          <div class="margin-item">
+            <div class="setting-row-head">
+              <span class="margin-sublabel">{t("reader.marginTop")}</span>
+              <span class="setting-val">{settings.marginTop}px</span>
+            </div>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              step="4"
+              value={settings.marginTop}
+              oninput={(e) =>
+                updateSettings({ marginTop: Number((e.currentTarget as HTMLInputElement).value) })}
+            />
+          </div>
+
+          <div class="margin-item">
+            <div class="setting-row-head">
+              <span class="margin-sublabel">{t("reader.marginBottom")}</span>
+              <span class="setting-val">{settings.marginBottom}px</span>
+            </div>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              step="4"
+              value={settings.marginBottom}
+              oninput={(e) =>
+                updateSettings({ marginBottom: Number((e.currentTarget as HTMLInputElement).value) })}
+            />
+          </div>
+
+          <div class="margin-item">
+            <div class="setting-row-head">
+              <span class="margin-sublabel">{t("reader.marginLeft")}</span>
+              <span class="setting-val">{settings.marginLeft}px</span>
+            </div>
+            <input
+              type="range"
+              min="0"
+              max="120"
+              step="4"
+              value={settings.marginLeft}
+              oninput={(e) =>
+                updateSettings({ marginLeft: Number((e.currentTarget as HTMLInputElement).value) })}
+            />
+          </div>
+
+          <div class="margin-item">
+            <div class="setting-row-head">
+              <span class="margin-sublabel">{t("reader.marginRight")}</span>
+              <span class="setting-val">{settings.marginRight}px</span>
+            </div>
+            <input
+              type="range"
+              min="0"
+              max="120"
+              step="4"
+              value={settings.marginRight}
+              oninput={(e) =>
+                updateSettings({ marginRight: Number((e.currentTarget as HTMLInputElement).value) })}
+            />
+          </div>
+        </div>
+      </div>
+
+      {#if activeFormat !== "pdf"}
+        <div class="setting-group">
+          <div class="setting-row-head">
+            <span class="setting-label">{t("reader.paragraphSpacing")}</span>
+            <span class="setting-val">{settings.paragraphSpacing.toFixed(2)}em</span>
+          </div>
+          <input
+            type="range"
+            min="0"
+            max="2.5"
+            step="0.1"
+            value={settings.paragraphSpacing}
+            oninput={(e) =>
+              updateSettings({ paragraphSpacing: Number((e.currentTarget as HTMLInputElement).value) })}
+          />
+        </div>
+      {/if}
+    {/if}
+  </div>
+{/snippet}
+
 {#if isReading}
   <div
     class="reader-shell"
-    class:is-immersive={isImmersive}
     style:--r-bg={palette.bg}
     style:--r-surface={palette.surface}
     style:--r-text={palette.text}
@@ -896,8 +1286,6 @@
             onEscape={() => {
               if (activeDrawer !== "none") {
                 activeDrawer = "none";
-              } else if (isImmersive) {
-                void toggleImmersive();
               }
             }}
             onReady={handleViewerReady}
@@ -1019,11 +1407,20 @@
         <button
           type="button"
           class="hud-icon-btn"
-          onclick={toggleImmersive}
-          title={isImmersive ? t("reader.exitFullscreen") : t("reader.fullscreen")}
-          aria-label={isImmersive ? t("reader.exitFullscreen") : t("reader.fullscreen")}
+          onclick={() => (activeDrawer = activeDrawer === "settings" ? "none" : "settings")}
+          title={t("reader.settings")}
+          aria-label={t("reader.settings")}
         >
-          <Icon name={isImmersive ? "minimize" : "maximize"} size={18} />
+          <Icon name="settings" size={18} />
+        </button>
+        <button
+          type="button"
+          class="hud-icon-btn"
+          onclick={toggleBrowserFullscreen}
+          title={isBrowserFullscreen ? t("reader.exitFullscreen") : t("reader.fullscreen")}
+          aria-label={isBrowserFullscreen ? t("reader.exitFullscreen") : t("reader.fullscreen")}
+        >
+          <Icon name={isBrowserFullscreen ? "minimize" : "maximize"} size={18} />
         </button>
       </div>
     </header>
@@ -1104,8 +1501,8 @@
           class:active={activeDrawer === "settings"}
           onclick={() => (activeDrawer = activeDrawer === "settings" ? "none" : "settings")}
         >
-          <Icon name="type" size={18} />
-          <span>{t("reader.appearance")}</span>
+          <Icon name="settings" size={18} />
+          <span>{t("reader.settings")}</span>
         </button>
 
         <button type="button" class="hud-action-item" onclick={toggleFlow}>
@@ -1353,219 +1750,7 @@
           </aside>
         {:else if activeDrawer === "settings"}
           <div class="reader-bottom-sheet">
-            <div class="drawer-head">
-              <h3>{t("reader.appearance")}</h3>
-              <button type="button" class="hud-icon-btn" onclick={() => (activeDrawer = "none")}>
-                <Icon name="x" size={18} />
-              </button>
-            </div>
-            <div class="sheet-body">
-              <!-- Theme swatches -->
-              <div class="setting-group">
-                <span class="setting-label">{t("reader.theme")}</span>
-                <div class="theme-swatches">
-                  {#each THEME_ORDER as tid}
-                    {@const p = READER_THEMES[tid]}
-                    <button
-                      type="button"
-                      class="theme-swatch"
-                      class:active={settings.theme === tid}
-                      style:background={p.bg}
-                      style:color={p.text}
-                      style:border-color={settings.theme === tid ? p.accent : p.border}
-                      onclick={() => updateSettings({ theme: tid })}
-                    >
-                      {t(`reader.theme.${tid}`)}
-                    </button>
-                  {/each}
-                </div>
-              </div>
-
-              <!-- Brightness -->
-              <div class="setting-group">
-                <div class="setting-row-head">
-                  <span class="setting-label">{t("reader.brightness")}</span>
-                  <span class="setting-val">{settings.brightness}%</span>
-                </div>
-                <input
-                  type="range"
-                  min="30"
-                  max="100"
-                  step="5"
-                  value={settings.brightness}
-                  oninput={(e) =>
-                    updateSettings({ brightness: Number((e.currentTarget as HTMLInputElement).value) })}
-                />
-              </div>
-
-              {#if activeFormat === "pdf"}
-                <!-- PDF Zoom & Fit -->
-                <div class="setting-group">
-                  <span class="setting-label">{t("reader.pdfFit")}</span>
-                  <div class="seg-group">
-                    <button
-                      type="button"
-                      class="seg-btn"
-                      class:active={settings.pdfFit === "fit-width"}
-                      onclick={() => updateSettings({ pdfFit: "fit-width" })}
-                    >
-                      {t("reader.pdfFitWidth")}
-                    </button>
-                    <button
-                      type="button"
-                      class="seg-btn"
-                      class:active={settings.pdfFit === "fit-page"}
-                      onclick={() => updateSettings({ pdfFit: "fit-page" })}
-                    >
-                      {t("reader.pdfFitPage")}
-                    </button>
-                    <button
-                      type="button"
-                      class="seg-btn"
-                      class:active={settings.pdfFit === "custom"}
-                      onclick={() => updateSettings({ pdfFit: "custom" })}
-                    >
-                      {Math.round(settings.pdfScale * 100)}%
-                    </button>
-                  </div>
-                </div>
-
-                {#if settings.pdfFit === "custom"}
-                  <div class="setting-group">
-                    <div class="setting-row-head">
-                      <span class="setting-label">{t("reader.pdfZoom")}</span>
-                      <span class="setting-val">{Math.round(settings.pdfScale * 100)}%</span>
-                    </div>
-                    <input
-                      type="range"
-                      min="0.5"
-                      max="3"
-                      step="0.1"
-                      value={settings.pdfScale}
-                      oninput={(e) =>
-                        updateSettings({ pdfScale: Number((e.currentTarget as HTMLInputElement).value) })}
-                    />
-                  </div>
-                {/if}
-
-                <div class="setting-group inline">
-                  <span class="setting-label">{t("reader.pdfNightFilter")}</span>
-                  <label class="switch">
-                    <input
-                      type="checkbox"
-                      checked={settings.pdfNightFilter}
-                      onchange={(e) =>
-                        updateSettings({ pdfNightFilter: (e.currentTarget as HTMLInputElement).checked })}
-                    />
-                    <span>{settings.pdfNightFilter ? t("reader.on") : t("reader.off")}</span>
-                  </label>
-                </div>
-              {:else}
-                <!-- Typography for EPUB / DOCX / TXT / MD -->
-                <div class="setting-group">
-                  <div class="setting-row-head">
-                    <span class="setting-label">{t("reader.fontSize")}</span>
-                    <span class="setting-val">{settings.fontSize}px</span>
-                  </div>
-                  <div class="stepper-row">
-                    <button
-                      type="button"
-                      class="seg-btn"
-                      onclick={() => updateSettings({ fontSize: Math.max(12, settings.fontSize - 1) })}
-                    >
-                      A-
-                    </button>
-                    <input
-                      type="range"
-                      min="12"
-                      max="32"
-                      step="1"
-                      value={settings.fontSize}
-                      oninput={(e) =>
-                        updateSettings({ fontSize: Number((e.currentTarget as HTMLInputElement).value) })}
-                    />
-                    <button
-                      type="button"
-                      class="seg-btn"
-                      onclick={() => updateSettings({ fontSize: Math.min(32, settings.fontSize + 1) })}
-                    >
-                      A+
-                    </button>
-                  </div>
-                </div>
-
-                <div class="setting-group">
-                  <div class="setting-row-head">
-                    <span class="setting-label">{t("reader.lineHeight")}</span>
-                    <span class="setting-val">{settings.lineHeight.toFixed(2)}</span>
-                  </div>
-                  <input
-                    type="range"
-                    min="1.2"
-                    max="2.4"
-                    step="0.05"
-                    value={settings.lineHeight}
-                    oninput={(e) =>
-                      updateSettings({ lineHeight: Number((e.currentTarget as HTMLInputElement).value) })}
-                  />
-                </div>
-
-                <div class="setting-group">
-                  <div class="setting-row-head">
-                    <span class="setting-label">{t("reader.margin")}</span>
-                    <span class="setting-val">{settings.marginX}px</span>
-                  </div>
-                  <input
-                    type="range"
-                    min="12"
-                    max="72"
-                    step="4"
-                    value={settings.marginX}
-                    oninput={(e) =>
-                      updateSettings({ marginX: Number((e.currentTarget as HTMLInputElement).value) })}
-                  />
-                </div>
-
-                <div class="setting-group">
-                  <span class="setting-label">{t("reader.fontFamily")}</span>
-                  <div class="seg-group">
-                    {#each FONT_ORDER as fid}
-                      <button
-                        type="button"
-                        class="seg-btn"
-                        class:active={settings.fontFamily === fid}
-                        onclick={() => updateSettings({ fontFamily: fid })}
-                      >
-                        {t(`reader.font.${fid}`)}
-                      </button>
-                    {/each}
-                  </div>
-                </div>
-              {/if}
-
-              <!-- Reading Flow -->
-              <div class="setting-group">
-                <span class="setting-label">{t("reader.readingMode")}</span>
-                <div class="seg-group">
-                  <button
-                    type="button"
-                    class="seg-btn"
-                    class:active={settings.flow === "paginated"}
-                    onclick={() => updateSettings({ flow: "paginated" })}
-                  >
-                    {t("reader.flowPaginated")}
-                  </button>
-                  <button
-                    type="button"
-                    class="seg-btn"
-                    class:active={settings.flow === "scroll"}
-                    onclick={() => updateSettings({ flow: "scroll" })}
-                  >
-                    {t("reader.flowScroll")}
-                  </button>
-                </div>
-              </div>
-            </div>
+            {@render settingsSheetContent(() => (activeDrawer = "none"))}
           </div>
         {/if}
       </div>
@@ -1656,6 +1841,15 @@
             <span>{t("reader.openMemoryOnly")}</span>
           </button>
         {/if}
+        <button
+          type="button"
+          class="btn btn-ghost"
+          onclick={() => (shelfSettingsOpen = true)}
+          title={t("reader.settings")}
+        >
+          <Icon name="settings" size={16} />
+          <span>{t("reader.settings")}</span>
+        </button>
       </div>
     </div>
 
@@ -1752,6 +1946,27 @@
         </span>
       </p>
     </div>
+
+    {#if shelfSettingsOpen}
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div
+        class="shelf-settings-backdrop"
+        style:--r-bg="var(--bg)"
+        style:--r-surface="var(--bg-elevated)"
+        style:--r-text="var(--text)"
+        style:--r-muted="var(--text-muted)"
+        style:--r-border="var(--border)"
+        style:--r-accent="var(--primary)"
+        onclick={(e) => {
+          if (e.target === e.currentTarget) shelfSettingsOpen = false;
+        }}
+      >
+        <div class="shelf-settings-modal">
+          {@render settingsSheetContent(() => (shelfSettingsOpen = false))}
+        </div>
+      </div>
+    {/if}
   </div>
 {/if}
 
@@ -2102,39 +2317,19 @@
     font-size: 13px;
   }
 
-  /* ===== Moon+ Reader Mode ===== */
+  /* ===== Moon+ Reader Mode (Default Reader Fullscreen) ===== */
   .reader-shell {
-    position: relative;
-    width: 100%;
-    height: calc(100dvh - var(--header-height) - 48px);
-    min-height: 500px;
-    background: var(--r-bg);
-    color: var(--r-text);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
-    box-shadow: var(--shadow-md);
-  }
-
-  .reader-shell.is-immersive {
     position: fixed;
     inset: 0;
     z-index: 90;
+    width: 100%;
     height: 100dvh;
     min-height: 100dvh;
-    border-radius: 0;
-    border: none;
-    box-shadow: none;
-  }
-
-  @media (max-width: 960px) {
-    .reader-shell {
-      height: calc(100dvh - var(--header-height) - 82px);
-      min-height: 420px;
-      border-radius: var(--radius-md);
-    }
+    background: var(--r-bg);
+    color: var(--r-text);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
   }
 
   .reader-stage {
@@ -2591,6 +2786,69 @@
     display: flex;
     flex-direction: column;
     gap: 14px;
+  }
+
+  .sheet-tabs {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .sheet-tab {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--r-muted);
+    padding: 5px 12px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .sheet-tab.active {
+    background: var(--r-bg);
+    border-color: var(--r-border);
+    color: var(--r-accent);
+  }
+
+  .margin-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 16px;
+  }
+
+  .margin-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .margin-sublabel {
+    font-size: 12px;
+    color: var(--r-muted);
+  }
+
+  .shelf-settings-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    background: rgba(15, 23, 42, 0.5);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+
+  .shelf-settings-modal {
+    width: min(520px, 100%);
+    max-height: min(82dvh, 680px);
+    background: var(--r-surface);
+    color: var(--r-text);
+    border: 1px solid var(--r-border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lg);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
   }
 
   .setting-group {

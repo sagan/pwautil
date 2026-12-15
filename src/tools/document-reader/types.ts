@@ -10,13 +10,21 @@ export type FontFamilyId = "sans" | "serif" | "kai" | "mono";
 
 export type PdfFitMode = "fit-width" | "fit-page" | "custom";
 
+export type PageTurnAnimation = "slide" | "fade" | "none";
+
 export interface ReaderSettings {
   theme: ReaderThemeId;
   fontSize: number;
   lineHeight: number;
+  paragraphSpacing: number;
   fontFamily: FontFamilyId;
-  marginX: number;
+  marginTop: number;
+  marginBottom: number;
+  marginLeft: number;
+  marginRight: number;
   flow: ReadingFlow;
+  pageTurnAnimation: PageTurnAnimation;
+  pageTurnDuration: number;
   brightness: number;
   pdfFit: PdfFitMode;
   pdfScale: number;
@@ -27,9 +35,15 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   theme: "sepia",
   fontSize: 18,
   lineHeight: 1.75,
+  paragraphSpacing: 0.85,
   fontFamily: "serif",
-  marginX: 24,
+  marginTop: 16,
+  marginBottom: 16,
+  marginLeft: 24,
+  marginRight: 24,
   flow: "paginated",
+  pageTurnAnimation: "slide",
+  pageTurnDuration: 220,
   brightness: 100,
   pdfFit: "fit-width",
   pdfScale: 1,
