@@ -1,4 +1,15 @@
-export type DocumentToolId = "word" | "excel" | "markdown";
+export type DocumentToolId = "word" | "excel" | "markdown" | "svg-editor";
+
+export const DOCUMENT_TOOL_IDS: readonly DocumentToolId[] = [
+  "word",
+  "excel",
+  "markdown",
+  "svg-editor",
+];
+
+export function isDocumentToolId(id: string): id is DocumentToolId {
+  return (DOCUMENT_TOOL_IDS as readonly string[]).includes(id);
+}
 
 export interface StoredDocument<TPayload = unknown> {
   id: string;

@@ -145,10 +145,94 @@ function runtimeAssetsManifest(): Plugin {
   };
 }
 
+/**
+ * Serve `svgedit`'s pre-built static editor distribution at `/assets/svgedit/`
+ * in dev mode and copy it (excluding sourcemaps, tests, and unused IIFE bundles)
+ * into `dist/assets/svgedit/` on build, alongside our custom `host.html` bridge.
+ */
+function serveAndCopySvgEdit(): Plugin {
+  const urlPrefix = "/assets/svgedit/";
+  const relDir = "assets/svgedit";
+  const srcDist = path.resolve("node_modules/svgedit/dist/editor");
+  const hostHtmlPath = path.resolve("src/tools/svg-editor/host.html");
+  let outDir = "dist";
+
+  const mimeTypes: Record<string, string> = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".mjs": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".json": "application/json; charset=utf-8",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+  };
+
+  function shouldCopyEntry(srcPath: string): boolean {
+    const rel = path.relative(srcDist, srcPath).split(path.sep).join("/");
+    if (!rel) return true;
+    if (rel === "tests" || rel.startsWith("tests/")) return false;
+    if (rel.endsWith(".map")) return false;
+    if (rel === "iife-Editor.js" || rel === "iife-index.html" || rel === "xdomain-index.html") return false;
+    return true;
+  }
+
+  return {
+    name: "serve-and-copy-svgedit",
+    configResolved(config) {
+      outDir = config.build.outDir;
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const rawUrl = req.url || "";
+        const pathname = rawUrl.split("?")[0];
+        if (!pathname.startsWith(urlPrefix)) {
+          next();
+          return;
+        }
+        const relPath = decodeURIComponent(pathname.slice(urlPrefix.length));
+        const filePath = relPath === "host.html"
+          ? hostHtmlPath
+          : path.resolve(srcDist, relPath);
+
+        // Guard against path traversal
+        if (relPath !== "host.html" && !filePath.startsWith(srcDist + path.sep) && filePath !== srcDist) {
+          res.statusCode = 403;
+          res.end("Forbidden");
+          return;
+        }
+
+        if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+          next();
+          return;
+        }
+
+        const ext = path.extname(filePath).toLowerCase();
+        res.setHeader("Content-Type", mimeTypes[ext] || "application/octet-stream");
+        fs.createReadStream(filePath).pipe(res);
+      });
+    },
+    writeBundle() {
+      const targetDir = path.resolve(outDir, relDir);
+      fs.mkdirSync(targetDir, { recursive: true });
+      fs.cpSync(srcDist, targetDir, {
+        recursive: true,
+        filter: shouldCopyEntry,
+      });
+      fs.copyFileSync(hostHtmlPath, path.join(targetDir, "host.html"));
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
     externalizeDocxEngine(),
     externalizeOrtWasmAsset(),
+    serveAndCopySvgEdit(),
     runtimeAssetsManifest(),
     svelte(),
     VitePWA({
@@ -181,7 +265,7 @@ export default defineConfig({
         clientsClaim: true,
         skipWaiting: true,
         navigateFallback: "/index.html",
-        navigateFallbackDenylist: [/^\/api\//],
+        navigateFallbackDenylist: [/^\/api\//, /^\/assets\/svgedit\//],
         runtimeCaching: [
           {
             urlPattern: /\/assets\/docx-engine\/.*\.js$/i,

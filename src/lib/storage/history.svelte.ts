@@ -1,9 +1,10 @@
 import {
+  DOCUMENT_TOOL_IDS,
   deleteDocument,
   deleteDocumentsByTool,
   getLastOpenedDocId,
+  isDocumentToolId,
   setLastOpenedDocId,
-  type DocumentToolId,
 } from "./documents";
 
 export interface HistoryEntry {
@@ -289,8 +290,8 @@ class HistoryStore {
     const existing = this.entries.find((e) => e.id === id);
     this.entries = this.entries.filter((e) => e.id !== id);
 
-    if (existing && (existing.toolId === "word" || existing.toolId === "excel" || existing.toolId === "markdown")) {
-      const docToolId = existing.toolId as DocumentToolId;
+    if (existing && isDocumentToolId(existing.toolId)) {
+      const docToolId = existing.toolId;
       void deleteDocument(id);
       if (getLastOpenedDocId(docToolId) === id) {
         setLastOpenedDocId(docToolId, null);
@@ -313,7 +314,7 @@ class HistoryStore {
     if (toolId) {
       const toRemove = this.entries.filter((e) => e.toolId === toolId).map((e) => e.id);
       this.entries = this.entries.filter((e) => e.toolId !== toolId);
-      if (toolId === "word" || toolId === "excel" || toolId === "markdown") {
+      if (isDocumentToolId(toolId)) {
         void deleteDocumentsByTool(toolId);
         setLastOpenedDocId(toolId, null);
       }
@@ -331,9 +332,9 @@ class HistoryStore {
     } else {
       this.entries = [];
       void deleteDocumentsByTool();
-      setLastOpenedDocId("word", null);
-      setLastOpenedDocId("excel", null);
-      setLastOpenedDocId("markdown", null);
+      for (const docToolId of DOCUMENT_TOOL_IDS) {
+        setLastOpenedDocId(docToolId, null);
+      }
       if (this.useFallback || !this.db) {
         this.persistFallback();
         return;

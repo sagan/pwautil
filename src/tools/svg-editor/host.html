@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>SVG-edit</title>
+  <style id="styleoverrides" media="screen"></style>
+  <link href="./svgedit.css" rel="stylesheet" media="all" />
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+    #container {
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body>
+  <div id="container"></div>
+  <script type="module">
+    import Editor from './Editor.js';
+
+    const params = new URLSearchParams(window.location.search);
+    const initialLang = params.get('lang') === 'zh-CN' ? 'zh-CN' : 'en';
+
+    const container = document.getElementById('container');
+    const svgEditor = new Editor(container);
+
+    svgEditor.setConfig({
+      allowInitialUserOverride: false,
+      noDefaultExtensions: true,
+      no_save_warning: true,
+      noStorageOnLoad: true,
+      dimensions: [640, 480],
+      extensions: [
+        'ext-connector',
+        'ext-eyedropper',
+        'ext-grid',
+        'ext-markers',
+        'ext-panning',
+        'ext-shapes',
+        'ext-polystar',
+        'ext-opensave',
+        'ext-layer_view'
+      ],
+      userExtensions: []
+    });
+
+    try {
+      svgEditor.configObj.pref('lang', initialLang);
+    } catch {
+      // Fallback to default language if preference storage is unavailable
+    }
+
+    let isProgrammaticLoad = false;
+    let loadUnlockTimer = null;
+    let contentObserver = null;
+    let changeNotifyQueued = false;
+
+    function postToParent(payload) {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage(payload, window.location.origin);
+      }
+    }
+
+    function getDimensions() {
+      try {
+        const res = svgEditor.svgCanvas?.getResolution?.();
+        if (res && Number.isFinite(Number(res.w)) && Number.isFinite(Number(res.h))) {
+          return { width: Math.round(Number(res.w)), height: Math.round(Number(res.h)) };
+        }
+      } catch {
+        // ignore
+      }
+      return { width: 640, height: 480 };
+    }
+
+    function countDrawableElements() {
+      try {
+        const content = svgEditor.svgCanvas?.getSvgContent?.();
+        if (!content) return 0;
+        return content.querySelectorAll(
+          'path, rect, circle, ellipse, line, polyline, polygon, text, image, use'
+        ).length;
+      } catch {
+        return 0;
+      }
+    }
+
+    function emitChanged() {
+      if (isProgrammaticLoad) return;
+      if (changeNotifyQueued) return;
+      changeNotifyQueued = true;
+      queueMicrotask(() => {
+        changeNotifyQueued = false;
+        if (isProgrammaticLoad) return;
+        postToParent({
+          type: 'pwautil-svgedit:changed',
+          dimensions: getDimensions(),
+          elementCount: countDrawableElements()
+        });
+      });
+    }
+
+    function attachContentObserver() {
+      if (contentObserver) {
+        contentObserver.disconnect();
+        contentObserver = null;
+      }
+      const svgContent = svgEditor.svgCanvas?.getSvgContent?.();
+      if (!svgContent || typeof MutationObserver === 'undefined') return;
+      contentObserver = new MutationObserver((mutations) => {
+        if (isProgrammaticLoad) return;
+        for (const m of mutations) {
+          // Ignore selection/editor internal helper overlays if any
+          const target = m.target;
+          if (target instanceof Element && target.id === 'selectorParentGroup') continue;
+          emitChanged();
+          return;
+        }
+      });
+      contentObserver.observe(svgContent, {
+        childList: true,
+        attributes: true,
+        characterData: true,
+        subtree: true
+      });
+    }
+
+    function beginProgrammaticLoad() {
+      isProgrammaticLoad = true;
+      if (loadUnlockTimer) {
+        clearTimeout(loadUnlockTimer);
+        loadUnlockTimer = null;
+      }
+    }
+
+    function endProgrammaticLoad() {
+      if (loadUnlockTimer) clearTimeout(loadUnlockTimer);
+      loadUnlockTimer = setTimeout(() => {
+        loadUnlockTimer = null;
+        attachContentObserver();
+        isProgrammaticLoad = false;
+      }, 120);
+    }
+
+    const bridge = {
+      ready: false,
+      getSvgString() {
+        return svgEditor.svgCanvas?.getSvgString?.() ?? '';
+      },
+      getExportSvgString() {
+        const raw = svgEditor.svgCanvas?.getSvgString?.() ?? '';
+        if (!raw) return '';
+        return raw.startsWith('<?xml') ? raw : `<?xml version="1.0" encoding="UTF-8"?>\n${raw}`;
+      },
+      getStats() {
+        const dims = getDimensions();
+        return {
+          width: dims.width,
+          height: dims.height,
+          elementCount: countDrawableElements()
+        };
+      },
+      setTitle(title) {
+        try {
+          if (svgEditor.svgCanvas?.setDocumentTitle) {
+            svgEditor.svgCanvas.setDocumentTitle(title);
+          }
+          if (svgEditor.topPanel?.updateTitle) {
+            svgEditor.topPanel.updateTitle(title);
+          }
+        } catch {
+          // ignore
+        }
+      },
+      async loadSvgString(svgStr) {
+        beginProgrammaticLoad();
+        try {
+          svgEditor.leftPanel?.clickSelect?.();
+          await svgEditor.loadSvgString(svgStr, { noAlert: true });
+          svgEditor.updateCanvas(true);
+          svgEditor.layersPanel?.populateLayers?.();
+          svgEditor.topPanel?.updateContextPanel?.();
+          return bridge.getStats();
+        } finally {
+          endProgrammaticLoad();
+        }
+      },
+      clearCanvas(width = 640, height = 480) {
+        beginProgrammaticLoad();
+        try {
+          svgEditor.leftPanel?.clickSelect?.();
+          svgEditor.svgCanvas.clear();
+          svgEditor.svgCanvas.setResolution(width, height);
+          svgEditor.updateCanvas(true);
+          svgEditor.zoomImage();
+          svgEditor.layersPanel?.populateLayers?.();
+          svgEditor.topPanel?.updateContextPanel?.();
+          return bridge.getStats();
+        } finally {
+          endProgrammaticLoad();
+        }
+      },
+      setLang(lang) {
+        try {
+          const target = lang === 'zh-CN' ? 'zh-CN' : 'en';
+          if (svgEditor.configObj?.pref?.('lang') !== target) {
+            svgEditor.setLang(target);
+          }
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    window.__pwautilSvgEditor = bridge;
+
+    document.addEventListener('svgedit:ready', () => {
+      try {
+        svgEditor.svgCanvas.bind('changed', () => emitChanged());
+        svgEditor.svgCanvas.bind('afterClear', () => emitChanged());
+        svgEditor.svgCanvas.bind('elementRenamed', () => emitChanged());
+
+        svgEditor.addExtension('pwautil-bridge', () => ({
+          onOpenedDocument(info) {
+            attachContentObserver();
+            postToParent({
+              type: 'pwautil-svgedit:opened',
+              name: info?.name || 'untitled.svg',
+              svg: bridge.getSvgString(),
+              stats: bridge.getStats()
+            });
+          },
+          onSavedDocument(info) {
+            postToParent({
+              type: 'pwautil-svgedit:saved',
+              name: info?.name || ''
+            });
+          }
+        }));
+
+        attachContentObserver();
+      } catch (err) {
+        console.warn('pwautil svgedit bridge hook error:', err);
+      }
+
+      bridge.ready = true;
+      postToParent({
+        type: 'pwautil-svgedit:ready',
+        stats: bridge.getStats()
+      });
+    }, { once: true });
+
+    window.addEventListener('keydown', (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        postToParent({ type: 'pwautil-svgedit:shortcut-save' });
+      }
+    });
+
+    svgEditor.init();
+  </script>
+</body>
+</html>

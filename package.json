@@ -46,6 +46,7 @@
     "prettier": "^3.10.3",
     "qrcode": "^1.5.4",
     "superdoc": "^2.40.0",
+    "svgedit": "^7.5.0",
     "tabularjs": "^2.2.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   }
