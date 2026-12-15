@@ -57,6 +57,53 @@ function externalizeDocxEngine(): Plugin {
 }
 
 /**
+ * `mermaid` pulls in `elkjs`, `cytoscape`, `d3`, `dagre-d3-es`, `chevrotain`,
+ * and 60+ diagram chunks. Re-bundling and re-minifying them through Rollup/esbuild
+ * pushes build heap above Cloudflare Workers' 2 GB Node limit (OOM).
+ * Externalize `mermaid` on build and copy its pre-built, self-contained,
+ * already-minified ESM bundle (`mermaid.esm.min.mjs` + `chunks/mermaid.esm.min/`)
+ * into `dist/assets/mermaid/<version>/`.
+ */
+function externalizeMermaid(): Plugin {
+  const version = readPkgVersion("mermaid");
+  const relDir = `assets/mermaid/${version}`;
+  const publicUrl = `/${relDir}/mermaid.esm.min.mjs`;
+  let outDir = "dist";
+
+  return {
+    name: "externalize-mermaid",
+    apply: "build",
+    enforce: "pre",
+    configResolved(config) {
+      outDir = config.build.outDir;
+    },
+    resolveId(id) {
+      if (id === "mermaid") {
+        return { id: publicUrl, external: true };
+      }
+      return null;
+    },
+    writeBundle() {
+      const srcDist = path.resolve("node_modules/mermaid/dist");
+      const targetDir = path.resolve(outDir, relDir);
+      const targetChunksDir = path.join(targetDir, "chunks/mermaid.esm.min");
+      fs.mkdirSync(targetChunksDir, { recursive: true });
+      fs.copyFileSync(
+        path.join(srcDist, "mermaid.esm.min.mjs"),
+        path.join(targetDir, "mermaid.esm.min.mjs"),
+      );
+      const srcChunksDir = path.join(srcDist, "chunks/mermaid.esm.min");
+      if (fs.existsSync(srcChunksDir)) {
+        fs.cpSync(srcChunksDir, targetChunksDir, {
+          recursive: true,
+          filter: (src) => !src.endsWith(".map"),
+        });
+      }
+    },
+  };
+}
+
+/**
  * `ocr-engine.ts` downloads and caches `ort-wasm-simd-threaded.jsep.wasm` (29 MB)
  * from CDN at runtime and passes `wasmBinary` directly to onnxruntime-web.
  * Rewrite the unused fallback `new URL("ort-wasm-simd-threaded.jsep.wasm", import.meta.url)`
@@ -231,6 +278,7 @@ function serveAndCopySvgEdit(): Plugin {
 export default defineConfig({
   plugins: [
     externalizeDocxEngine(),
+    externalizeMermaid(),
     externalizeOrtWasmAsset(),
     serveAndCopySvgEdit(),
     runtimeAssetsManifest(),
@@ -259,7 +307,7 @@ export default defineConfig({
       workbox: {
         // Precache ALL generated JS chunks (including lazy-loaded tools), CSS, HTML, and static assets
         globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2,json}"],
-        globIgnores: ["**/docx-engine/**"],
+        globIgnores: ["**/docx-engine/**", "**/mermaid/**"],
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         cleanupOutdatedCaches: true,
         clientsClaim: true,
@@ -274,6 +322,17 @@ export default defineConfig({
               cacheName: "docx-engine",
               expiration: {
                 maxEntries: 8,
+                maxAgeSeconds: 60 * 60 * 24 * 90,
+              },
+            },
+          },
+          {
+            urlPattern: /\/assets\/mermaid\/.*\.mjs$/i,
+            handler: "CacheFirst",
+            options: {
+              cacheName: "mermaid-engine",
+              expiration: {
+                maxEntries: 160,
                 maxAgeSeconds: 60 * 60 * 24 * 90,
               },
             },

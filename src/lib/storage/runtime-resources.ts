@@ -96,11 +96,13 @@ const FFMPEG_ESTIMATED_BYTES = 115_000 + 32_130_000;
 
 const WASM_CACHE_NAME = "wasm-codecs";
 const DOCX_CACHE_NAME = "docx-engine";
+const MERMAID_CACHE_NAME = "mermaid-engine";
 
 const RUNTIME_CACHE_PREFIXES = [
   "pwautil-",
   WASM_CACHE_NAME,
   DOCX_CACHE_NAME,
+  MERMAID_CACHE_NAME,
 ];
 
 let manifestPromise: Promise<SameOriginManifest> | null = null;
