@@ -1,8 +1,11 @@
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { VitePWA } from "vite-plugin-pwa";
+
+const nodeRequire = createRequire(import.meta.url);
 
 function readPkgVersion(pkgName: string): string {
   try {
@@ -98,6 +101,180 @@ function externalizeMermaid(): Plugin {
           recursive: true,
           filter: (src) => !src.endsWith(".map"),
         });
+      }
+    },
+  };
+}
+
+/**
+ * Externalize large, self-contained, pre-built browser vendor bundles so Rollup
+ * does not parse them into huge ASTs and re-minify them during production builds
+ * (which otherwise pushes peak heap past Cloudflare Workers' 2 GB Node limit):
+ * - `elkjs/lib/elk.bundled.js` (1.58 MB GWT-compiled layout engine used by `beautiful-mermaid`)
+ * - `prettier/standalone` & `prettier/plugins/*` (2.30 MB of pre-minified standalone ESM modules)
+ * - `pdfjs-dist` & `superdoc-pdfjs-runtime/build/pdf.mjs` (pre-minified `pdf.min.mjs`)
+ * - `superdoc`'s `pdf-worker-inline-*.mjs` (1.28 MB pre-minified inline worker string)
+ * - `opencc-js` (1.19 MB pre-minified dictionary ESM bundle)
+ * - `jimp` (715 KB pre-minified browser ESM bundle)
+ *
+ * Emitted as `.js` files under `dist/assets/vendor-ext/` so Workbox precaches them
+ * for full offline PWA support, matching the previous bundled behavior.
+ */
+function externalizePrebuiltVendors(): Plugin {
+  const prettierVersion = readPkgVersion("prettier");
+  const pdfjsVersion = readPkgVersion("pdfjs-dist");
+  const superdocPdfjsVersion = readPkgVersion("superdoc-pdfjs-runtime");
+  const superdocVersion = readPkgVersion("superdoc");
+  const openccVersion = readPkgVersion("opencc-js");
+  const jimpVersion = readPkgVersion("jimp");
+
+  let elkSrcPath = "";
+  let elkVersion = "latest";
+  try {
+    try {
+      const bmReq = createRequire(nodeRequire.resolve("beautiful-mermaid/package.json"));
+      elkSrcPath = bmReq.resolve("elkjs/lib/elk.bundled.js");
+    } catch {
+      elkSrcPath = nodeRequire.resolve("elkjs/lib/elk.bundled.js");
+    }
+    const elkPkgPath = path.resolve(path.dirname(elkSrcPath), "../package.json");
+    elkVersion = JSON.parse(fs.readFileSync(elkPkgPath, "utf8")).version || "latest";
+  } catch {
+    elkSrcPath = "";
+  }
+
+  const elkRelPath = `assets/vendor-ext/elkjs/${elkVersion}/elk.bundled.js`;
+  const pdfjsRelPath = `assets/vendor-ext/pdfjs/${pdfjsVersion}/pdf.min.js`;
+  const superdocPdfjsRelPath = `assets/vendor-ext/superdoc-pdfjs/${superdocPdfjsVersion}/pdf.min.js`;
+  const openccRelPath = `assets/vendor-ext/opencc/${openccVersion}/full.js`;
+  const jimpRelPath = `assets/vendor-ext/jimp/${jimpVersion}/index.js`;
+
+  let outDir = "dist";
+  let usedElk = false;
+  let usedPdfjs = false;
+  let usedSuperdocPdfjs = false;
+  let usedOpencc = false;
+  let usedJimp = false;
+  let usedPrettierStandalone = false;
+  const usedPrettierPlugins = new Set<string>();
+  const usedSuperdocInlineWorkers = new Map<string, string>(); // srcFile -> relPath
+
+  return {
+    name: "externalize-prebuilt-vendors",
+    apply: "build",
+    enforce: "pre",
+    configResolved(config) {
+      outDir = config.build.outDir;
+    },
+    resolveId(id, importer) {
+      if (id === "elkjs/lib/elk.bundled.js" && elkSrcPath) {
+        usedElk = true;
+        return { id: `/${elkRelPath}`, external: true };
+      }
+      if (id === "prettier/standalone") {
+        usedPrettierStandalone = true;
+        return { id: `/assets/vendor-ext/prettier/${prettierVersion}/standalone.js`, external: true };
+      }
+      if (id.startsWith("prettier/plugins/")) {
+        const pluginName = id.slice("prettier/plugins/".length);
+        const srcFile = path.resolve("node_modules/prettier/plugins", `${pluginName}.mjs`);
+        if (fs.existsSync(srcFile)) {
+          usedPrettierPlugins.add(pluginName);
+          return {
+            id: `/assets/vendor-ext/prettier/${prettierVersion}/plugins/${pluginName}.js`,
+            external: true,
+          };
+        }
+      }
+      if (id === "pdfjs-dist") {
+        usedPdfjs = true;
+        return { id: `/${pdfjsRelPath}`, external: true };
+      }
+      if (id === "superdoc-pdfjs-runtime/build/pdf.mjs") {
+        usedSuperdocPdfjs = true;
+        return { id: `/${superdocPdfjsRelPath}`, external: true };
+      }
+      if (
+        importer &&
+        importer.includes("node_modules/superdoc/dist/chunks/") &&
+        /^\.\/pdf-worker-inline-[^/]+\.mjs$/.test(id)
+      ) {
+        const srcFile = path.resolve(path.dirname(importer), id);
+        if (fs.existsSync(srcFile)) {
+          const jsName = path.basename(srcFile, ".mjs") + ".js";
+          const relPath = `assets/vendor-ext/superdoc-pdf-worker/${superdocVersion}/${jsName}`;
+          usedSuperdocInlineWorkers.set(srcFile, relPath);
+          return { id: `/${relPath}`, external: true };
+        }
+      }
+      if (id === "opencc-js") {
+        usedOpencc = true;
+        return { id: `/${openccRelPath}`, external: true };
+      }
+      if (id === "jimp") {
+        usedJimp = true;
+        return { id: `/${jimpRelPath}`, external: true };
+      }
+      return null;
+    },
+    writeBundle() {
+      if (usedElk && elkSrcPath) {
+        const dest = path.resolve(outDir, elkRelPath);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        const raw = fs.readFileSync(elkSrcPath, "utf8");
+        const wrapped =
+          "const module = { exports: {} };\n" +
+          "const exports = module.exports;\n" +
+          "const define = undefined;\n" +
+          raw +
+          "\nexport default module.exports;\n";
+        fs.writeFileSync(dest, wrapped);
+      }
+
+      if (usedPrettierStandalone) {
+        const dest = path.resolve(outDir, `assets/vendor-ext/prettier/${prettierVersion}/standalone.js`);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.copyFileSync(path.resolve("node_modules/prettier/standalone.mjs"), dest);
+      }
+
+      for (const pluginName of usedPrettierPlugins) {
+        const dest = path.resolve(
+          outDir,
+          `assets/vendor-ext/prettier/${prettierVersion}/plugins/${pluginName}.js`,
+        );
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.copyFileSync(path.resolve("node_modules/prettier/plugins", `${pluginName}.mjs`), dest);
+      }
+
+      if (usedPdfjs) {
+        const dest = path.resolve(outDir, pdfjsRelPath);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.copyFileSync(path.resolve("node_modules/pdfjs-dist/build/pdf.min.mjs"), dest);
+      }
+
+      if (usedSuperdocPdfjs) {
+        const dest = path.resolve(outDir, superdocPdfjsRelPath);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.copyFileSync(path.resolve("node_modules/superdoc-pdfjs-runtime/build/pdf.min.mjs"), dest);
+      }
+
+      for (const [srcFile, relPath] of usedSuperdocInlineWorkers) {
+        const dest = path.resolve(outDir, relPath);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.copyFileSync(srcFile, dest);
+      }
+
+      if (usedOpencc) {
+        const dest = path.resolve(outDir, openccRelPath);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.copyFileSync(path.resolve("node_modules/opencc-js/dist/esm/full.js"), dest);
+      }
+
+      if (usedJimp) {
+        const dest = path.resolve(outDir, jimpRelPath);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        const raw = fs.readFileSync(path.resolve("node_modules/jimp/dist/browser/index.js"), "utf8");
+        fs.writeFileSync(dest, raw.replace(/\n?\/\/# sourceMappingURL=[^\n]+/g, ""));
       }
     },
   };
@@ -279,6 +456,7 @@ export default defineConfig({
   plugins: [
     externalizeDocxEngine(),
     externalizeMermaid(),
+    externalizePrebuiltVendors(),
     externalizeOrtWasmAsset(),
     serveAndCopySvgEdit(),
     runtimeAssetsManifest(),
