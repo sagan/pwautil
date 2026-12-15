@@ -533,6 +533,20 @@
     <path d="M18.09 10.37A6 6 0 1 1 10.34 18" />
     <path d="M7 6h1v4" />
     <path d="m16.71 13.88.7.71-2.82 2.82" />
+  {:else if name === "chevron-left"}
+    <path d="m15 18-6-6 6-6" />
+  {:else if name === "bookmark"}
+    <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z" />
+  {:else if name === "maximize"}
+    <polyline points="15 3 21 3 21 9" />
+    <polyline points="9 21 3 21 3 15" />
+    <line x1="21" x2="14" y1="3" y2="10" />
+    <line x1="3" x2="10" y1="21" y2="14" />
+  {:else if name === "minimize"}
+    <polyline points="4 14 10 14 10 20" />
+    <polyline points="20 10 14 10 14 4" />
+    <line x1="14" x2="21" y1="10" y2="3" />
+    <line x1="3" x2="10" y1="21" y2="14" />
   {:else}
     <circle cx="12" cy="12" r="9" />
   {/if}

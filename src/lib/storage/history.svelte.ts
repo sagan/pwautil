@@ -6,6 +6,10 @@ import {
   isDocumentToolId,
   setLastOpenedDocId,
 } from "./documents";
+import {
+  clearAllBookRecords,
+  deleteBookRecord,
+} from "../../tools/document-reader/reader-storage";
 
 export interface HistoryEntry {
   id: string;
@@ -296,6 +300,8 @@ class HistoryStore {
       if (getLastOpenedDocId(docToolId) === id) {
         setLastOpenedDocId(docToolId, null);
       }
+    } else if (existing?.toolId === "document-reader") {
+      void deleteBookRecord(id);
     }
 
     if (this.useFallback || !this.db) {
@@ -317,6 +323,8 @@ class HistoryStore {
       if (isDocumentToolId(toolId)) {
         void deleteDocumentsByTool(toolId);
         setLastOpenedDocId(toolId, null);
+      } else if (toolId === "document-reader") {
+        void clearAllBookRecords();
       }
       if (this.useFallback || !this.db) {
         this.persistFallback();
@@ -332,6 +340,7 @@ class HistoryStore {
     } else {
       this.entries = [];
       void deleteDocumentsByTool();
+      void clearAllBookRecords();
       for (const docToolId of DOCUMENT_TOOL_IDS) {
         setLastOpenedDocId(docToolId, null);
       }
