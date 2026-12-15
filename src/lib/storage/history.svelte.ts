@@ -289,7 +289,7 @@ class HistoryStore {
     const existing = this.entries.find((e) => e.id === id);
     this.entries = this.entries.filter((e) => e.id !== id);
 
-    if (existing && (existing.toolId === "word" || existing.toolId === "excel")) {
+    if (existing && (existing.toolId === "word" || existing.toolId === "excel" || existing.toolId === "markdown")) {
       const docToolId = existing.toolId as DocumentToolId;
       void deleteDocument(id);
       if (getLastOpenedDocId(docToolId) === id) {
@@ -313,7 +313,7 @@ class HistoryStore {
     if (toolId) {
       const toRemove = this.entries.filter((e) => e.toolId === toolId).map((e) => e.id);
       this.entries = this.entries.filter((e) => e.toolId !== toolId);
-      if (toolId === "word" || toolId === "excel") {
+      if (toolId === "word" || toolId === "excel" || toolId === "markdown") {
         void deleteDocumentsByTool(toolId);
         setLastOpenedDocId(toolId, null);
       }
@@ -333,6 +333,7 @@ class HistoryStore {
       void deleteDocumentsByTool();
       setLastOpenedDocId("word", null);
       setLastOpenedDocId("excel", null);
+      setLastOpenedDocId("markdown", null);
       if (this.useFallback || !this.db) {
         this.persistFallback();
         return;

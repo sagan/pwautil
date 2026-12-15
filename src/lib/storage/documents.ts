@@ -1,4 +1,4 @@
-export type DocumentToolId = "word" | "excel";
+export type DocumentToolId = "word" | "excel" | "markdown";
 
 export interface StoredDocument<TPayload = unknown> {
   id: string;

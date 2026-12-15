@@ -1,5 +1,22 @@
 # PWAUtil
 
+- [PWAUtil](#pwautil)
+  - [Features](#features)
+  - [Included Tools](#included-tools)
+    - [Format \& Data](#format--data)
+    - [Encoding \& Crypto](#encoding--crypto)
+    - [Text \& Dev](#text--dev)
+    - [Generators \& Time](#generators--time)
+    - [Image \& Media](#image--media)
+  - [Tech Stack](#tech-stack)
+  - [Getting Started](#getting-started)
+    - [Prerequisites](#prerequisites)
+    - [Installation](#installation)
+    - [Development](#development)
+    - [Type Checking](#type-checking)
+    - [Production Build \& Preview](#production-build--preview)
+  - [Project Structure](#project-structure)
+
 **Local-First Offline Utility Toolbox** — A fast, privacy-first, 100% browser-side developer & utility toolbox built with Svelte 5, TypeScript, and Vite, with full offline Progressive Web App (PWA) support.
 
 All processing happens locally in your browser. Zero data is ever sent to any server.
