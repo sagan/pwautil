@@ -51,6 +51,7 @@
   } from "./types";
 
   const TOOL_ID = "document-reader";
+  const READER_HISTORY_KEY = "documentReaderMode";
   const THEME_ORDER: ReaderThemeId[] = ["light", "sepia", "green", "dark", "oled"];
   const FONT_ORDER: FontFamilyId[] = ["serif", "sans", "kai", "mono"];
   const ANIM_ORDER: PageTurnAnimation[] = ["slide", "fade", "none"];
@@ -211,6 +212,35 @@
     }
   }
 
+  function isReaderHistoryState(state: unknown): boolean {
+    return Boolean(
+      state &&
+        typeof state === "object" &&
+        (state as Record<string, unknown>)[READER_HISTORY_KEY] === true,
+    );
+  }
+
+  function syncReaderHistoryOnOpen(
+    bookId: string | null,
+    storageMode: StorageMode,
+    fromHistory = false,
+  ) {
+    if (typeof window === "undefined") return;
+    const query = bookId && storageMode !== "memory" ? { bookId } : {};
+    const readerState = { [READER_HISTORY_KEY]: true };
+
+    if (fromHistory || isReaderHistoryState(window.history.state)) {
+      router.replaceQuery(query, readerState);
+      return;
+    }
+
+    if (window.location.search) {
+      router.replaceQuery({}, null);
+    }
+
+    router.pushQuery(query, readerState);
+  }
+
   async function loadFileIntoReader(
     file: File,
     options: {
@@ -220,6 +250,7 @@
       existingBookmarks?: Bookmark[];
       existingTitle?: string;
       existingAuthor?: string;
+      fromHistory?: boolean;
     },
   ) {
     const format = detectFormat(file.name);
@@ -281,11 +312,7 @@
       hudVisible = true;
       sessionSeq += 1;
 
-      if (options.bookId && options.storageMode !== "memory") {
-        router.replaceQuery({ bookId: options.bookId });
-      } else {
-        router.replaceQuery({});
-      }
+      syncReaderHistoryOnOpen(options.bookId, options.storageMode, options.fromHistory);
     } catch (err) {
       errorMsg = t("reader.openFailed", {
         error: err instanceof Error ? err.message : String(err),
@@ -424,7 +451,11 @@
     }
   }
 
-  async function openSavedBook(record: ReaderBookRecord, requestPermission: boolean) {
+  async function openSavedBook(
+    record: ReaderBookRecord,
+    requestPermission: boolean,
+    fromHistory = false,
+  ) {
     errorMsg = "";
     pendingPermissionRecord = null;
 
@@ -445,6 +476,7 @@
         existingBookmarks: record.bookmarks,
         existingTitle: record.title,
         existingAuthor: record.author,
+        fromHistory,
       });
       return;
     }
@@ -468,6 +500,7 @@
         existingBookmarks: record.bookmarks,
         existingTitle: record.title,
         existingAuthor: record.author,
+        fromHistory,
       });
     } catch (err) {
       errorMsg = t("reader.handleReadFailed", {
@@ -486,7 +519,11 @@
     await refreshShelf();
   }
 
-  async function closeReader() {
+  async function exitReader(fromPopState: boolean) {
+    const shouldPopHistory =
+      !fromPopState &&
+      typeof window !== "undefined" &&
+      isReaderHistoryState(window.history.state);
     await flushPendingProgress();
     if (document.fullscreenElement) {
       try {
@@ -506,8 +543,36 @@
     resetSearchState();
     loadingBook = false;
     pendingPermissionRecord = null;
-    router.replaceQuery({});
+    if (shouldPopHistory) {
+      window.history.back();
+    } else if (!fromPopState) {
+      router.replaceQuery({}, null);
+    }
     await refreshShelf();
+  }
+
+  async function closeReader() {
+    await exitReader(false);
+  }
+
+  function handlePopState(e: PopStateEvent) {
+    if (router.route.view !== "tool" || router.route.toolId !== TOOL_ID) return;
+
+    if (isReading && !isReaderHistoryState(e.state)) {
+      void exitReader(true);
+      return;
+    }
+
+    if (!isReading && isReaderHistoryState(e.state)) {
+      const bookId = router.getQueryParams().get("bookId");
+      if (bookId) {
+        void getBookRecord(bookId).then((rec) => {
+          if (rec && !isReading && isReaderHistoryState(window.history.state)) {
+            void openSavedBook(rec, false, true);
+          }
+        });
+      }
+    }
   }
 
   function handleProgress(progress: ReadingProgress) {
@@ -864,7 +929,7 @@
   });
 </script>
 
-<svelte:window onkeydown={handleWindowKeydown} />
+<svelte:window onkeydown={handleWindowKeydown} onpopstate={handlePopState} />
 
 <input
   bind:this={fileInputEl}

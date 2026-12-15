@@ -10,6 +10,10 @@ import {
   clearAllBookRecords,
   deleteBookRecord,
 } from "../../tools/document-reader/reader-storage";
+import {
+  clearAllPresentationRecords,
+  deletePresentationRecord,
+} from "../../tools/powerpoint/pptx-storage";
 
 export interface HistoryEntry {
   id: string;
@@ -302,6 +306,8 @@ class HistoryStore {
       }
     } else if (existing?.toolId === "document-reader") {
       void deleteBookRecord(id);
+    } else if (existing?.toolId === "powerpoint") {
+      void deletePresentationRecord(id);
     }
 
     if (this.useFallback || !this.db) {
@@ -325,6 +331,8 @@ class HistoryStore {
         setLastOpenedDocId(toolId, null);
       } else if (toolId === "document-reader") {
         void clearAllBookRecords();
+      } else if (toolId === "powerpoint") {
+        void clearAllPresentationRecords();
       }
       if (this.useFallback || !this.db) {
         this.persistFallback();
@@ -341,6 +349,7 @@ class HistoryStore {
       this.entries = [];
       void deleteDocumentsByTool();
       void clearAllBookRecords();
+      void clearAllPresentationRecords();
       for (const docToolId of DOCUMENT_TOOL_IDS) {
         setLastOpenedDocId(docToolId, null);
       }

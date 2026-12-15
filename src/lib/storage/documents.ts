@@ -1,10 +1,11 @@
-export type DocumentToolId = "word" | "excel" | "markdown" | "svg-editor";
+export type DocumentToolId = "word" | "excel" | "markdown" | "svg-editor" | "mermaid";
 
 export const DOCUMENT_TOOL_IDS: readonly DocumentToolId[] = [
   "word",
   "excel",
   "markdown",
   "svg-editor",
+  "mermaid",
 ];
 
 export function isDocumentToolId(id: string): id is DocumentToolId {

@@ -60,7 +60,27 @@ class RouterStore {
     window.scrollTo({ top: 0, behavior: "instant" });
   }
 
-  replaceQuery(params: Record<string, string | number | boolean | undefined>) {
+  pushQuery(
+    params: Record<string, string | number | boolean | undefined>,
+    state: unknown = null,
+  ) {
+    if (typeof window === "undefined") return;
+    const sp = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+      if (v === undefined || v === "") continue;
+      const str = String(v);
+      if (str.length > 4096) continue;
+      sp.set(k, str);
+    }
+    const nextSearch = sp.toString() ? `?${sp.toString()}` : "";
+    window.history.pushState(state, "", window.location.pathname + nextSearch);
+    this.search = nextSearch;
+  }
+
+  replaceQuery(
+    params: Record<string, string | number | boolean | undefined>,
+    state?: unknown,
+  ) {
     if (typeof window === "undefined") return;
     const sp = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) {
@@ -71,8 +91,9 @@ class RouterStore {
       sp.set(k, str);
     }
     const nextSearch = sp.toString() ? `?${sp.toString()}` : "";
-    if (nextSearch !== window.location.search) {
-      window.history.replaceState(null, "", window.location.pathname + nextSearch);
+    const nextState = state !== undefined ? state : window.history.state;
+    if (nextSearch !== window.location.search || state !== undefined) {
+      window.history.replaceState(nextState, "", window.location.pathname + nextSearch);
       this.search = nextSearch;
     }
   }
