@@ -361,6 +361,8 @@ export default defineConfig({
   optimizeDeps: {
     include: [
       "buffer",
+      "chardet",
+      "iconv-lite",
       "@cornerstonejs/codec-openjpeg/wasmjs",
       "@jimp/utils",
       "zod",
