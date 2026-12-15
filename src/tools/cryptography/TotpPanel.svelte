@@ -2,6 +2,8 @@
   import CopyButton from "../../lib/components/CopyButton.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import { t } from "../../lib/i18n/i18n.svelte";
+  import { router } from "../../lib/router/router.svelte";
+  import { readQueryEnum, readQueryInt, syncCryptoUrl } from "./url-state";
   import {
     buildOtpAuthUri,
     generateRandomTotpSecret,
@@ -12,13 +14,26 @@
     type TotpSecretFormat,
   } from "./totp";
 
+  const initSp = router.getQueryParams();
   let secret = $state("JBSWY3DPEHPK3PXP");
-  let secretFormat = $state<TotpSecretFormat>("base32");
-  let algorithm = $state<TotpAlgorithm>("SHA-1");
-  let digits = $state<number>(6);
-  let period = $state<number>(30);
+  let secretFormat = $state<TotpSecretFormat>(
+    readQueryEnum(initSp, "secretFmt", ["base32", "hex", "text"] as const, "base32"),
+  );
+  let algorithm = $state<TotpAlgorithm>(readQueryEnum(initSp, "alg", ["SHA-1", "SHA-256", "SHA-512"] as const, "SHA-1"));
+  let digits = $state<number>(readQueryInt(initSp, "digits", 6, 4, 10));
+  let period = $state<number>(readQueryInt(initSp, "period", 30, 5, 300));
 
-  let timeMode = $state<"now" | "custom">("now");
+  let timeMode = $state<"now" | "custom">(readQueryEnum(initSp, "time", ["now", "custom"] as const, "now"));
+
+  $effect(() => {
+    syncCryptoUrl("totp", {
+      alg: algorithm !== "SHA-1" ? algorithm : undefined,
+      digits: digits !== 6 ? digits : undefined,
+      period: period !== 30 ? period : undefined,
+      secretFmt: secretFormat !== "base32" ? secretFormat : undefined,
+      time: timeMode !== "now" ? timeMode : undefined,
+    });
+  });
   let nowMs = $state(Date.now());
   let customUnixSec = $state(Math.floor(Date.now() / 1000));
   let customDatetime = $state(toLocalDatetimeInput(Date.now()));

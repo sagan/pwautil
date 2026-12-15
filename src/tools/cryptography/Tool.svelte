@@ -1,46 +1,64 @@
 <script lang="ts">
   import Icon from "../../lib/components/Icon.svelte";
   import { t } from "../../lib/i18n/i18n.svelte";
-  import { createToolParams } from "../../lib/router/router.svelte";
+  import { router } from "../../lib/router/router.svelte";
   import AesPanel from "./AesPanel.svelte";
   import AsymmetricPanel from "./AsymmetricPanel.svelte";
+  import ChaCha20Panel from "./ChaCha20Panel.svelte";
+  import PasswordHashPanel from "./PasswordHashPanel.svelte";
   import TotpPanel from "./TotpPanel.svelte";
+  import { readQueryEnum, switchCryptoTabUrl, VALID_CRYPTO_TABS, type CryptoTab } from "./url-state";
 
-  const params = createToolParams({
-    tab: "aes",
-  });
+  let activeTab = $state<CryptoTab>(readQueryEnum(router.getQueryParams(), "tab", VALID_CRYPTO_TABS, "aes"));
 
   $effect(() => {
-    params.syncToUrl();
+    void router.navigationTick;
+    activeTab = readQueryEnum(router.getQueryParams(), "tab", VALID_CRYPTO_TABS, "aes");
   });
 
-  let activeTab = $derived(params.state.tab === "asymmetric" || params.state.tab === "totp" ? params.state.tab : "aes");
+  function selectTab(next: CryptoTab) {
+    if (activeTab === next) return;
+    switchCryptoTabUrl(next);
+    activeTab = next;
+  }
 </script>
 
 <div class="panel">
   <div class="top-tabs">
     <div class="segmented main-seg">
-      <button type="button" class:active={activeTab === "aes"} onclick={() => (params.state.tab = "aes")}>
+      <button type="button" class:active={activeTab === "aes"} onclick={() => selectTab("aes")}>
         <Icon name="lock" size={15} />
         <span>{t("crypto.tab.aes")}</span>
       </button>
-      <button type="button" class:active={activeTab === "asymmetric"} onclick={() => (params.state.tab = "asymmetric")}>
+      <button type="button" class:active={activeTab === "chacha20"} onclick={() => selectTab("chacha20")}>
+        <Icon name="zap" size={15} />
+        <span>{t("crypto.tab.chacha20")}</span>
+      </button>
+      <button type="button" class:active={activeTab === "asymmetric"} onclick={() => selectTab("asymmetric")}>
         <Icon name="key" size={15} />
         <span>{t("crypto.tab.asymmetric")}</span>
       </button>
-      <button type="button" class:active={activeTab === "totp"} onclick={() => (params.state.tab = "totp")}>
+      <button type="button" class:active={activeTab === "totp"} onclick={() => selectTab("totp")}>
         <Icon name="clock" size={15} />
         <span>{t("crypto.tab.totp")}</span>
+      </button>
+      <button type="button" class:active={activeTab === "pwhash"} onclick={() => selectTab("pwhash")}>
+        <Icon name="shield" size={15} />
+        <span>{t("crypto.tab.pwhash")}</span>
       </button>
     </div>
   </div>
 
   {#if activeTab === "aes"}
     <AesPanel />
+  {:else if activeTab === "chacha20"}
+    <ChaCha20Panel />
   {:else if activeTab === "asymmetric"}
     <AsymmetricPanel />
-  {:else}
+  {:else if activeTab === "totp"}
     <TotpPanel />
+  {:else}
+    <PasswordHashPanel />
   {/if}
 </div>
 

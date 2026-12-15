@@ -2,9 +2,11 @@
   import CopyButton from "../../lib/components/CopyButton.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import { t } from "../../lib/i18n/i18n.svelte";
+  import { router } from "../../lib/router/router.svelte";
   import { historyStore } from "../../lib/storage/history.svelte";
   import BinaryInput, { type FileValue } from "./BinaryInput.svelte";
-  import { aesDecrypt, aesEncrypt, type AesMode, type AesPadding } from "./aes";
+  import { aesDecrypt, aesEncrypt, isXaes256Gcm, type AesMode, type AesPadding } from "./aes";
+  import { readQueryBool, readQueryEnum, readQueryNumEnum, syncCryptoUrl } from "./url-state";
   import {
     bytesToBase64,
     bytesToHex,
@@ -18,11 +20,14 @@
     type TextDataFormat,
   } from "./bytes";
 
-  let operation = $state<"encrypt" | "decrypt">("encrypt");
-  let mode = $state<AesMode>("GCM");
-  let padding = $state<AesPadding>("pkcs7");
-  let tagLength = $state<96 | 104 | 112 | 120 | 128>(128);
-  let counterLength = $state<number>(64);
+  const initSp = router.getQueryParams();
+  let operation = $state<"encrypt" | "decrypt">(readQueryEnum(initSp, "op", ["encrypt", "decrypt"] as const, "encrypt"));
+  let mode = $state<AesMode>(readQueryEnum(initSp, "mode", ["GCM", "CBC", "CTR", "ECB"] as const, "GCM"));
+  let padding = $state<AesPadding>(readQueryEnum(initSp, "pad", ["pkcs7", "none"] as const, "pkcs7"));
+  let tagLength = $state<96 | 104 | 112 | 120 | 128>(
+    readQueryNumEnum(initSp, "tag", [96, 104, 112, 120, 128] as const, 128),
+  );
+  let counterLength = $state<number>(readQueryNumEnum(initSp, "ctr", [32, 64, 128] as const, 64));
 
   // Key input
   let keyFormat = $state<InputFormat>("hex");
@@ -35,7 +40,18 @@
   let ivFile = $state<FileValue | null>(null);
 
   // Optional AAD (for GCM)
-  let showAad = $state(false);
+  let showAad = $state(readQueryBool(initSp, "aad", false));
+
+  $effect(() => {
+    syncCryptoUrl("aes", {
+      op: operation !== "encrypt" ? operation : undefined,
+      mode: mode !== "GCM" ? mode : undefined,
+      pad: (mode === "CBC" || mode === "ECB") && padding !== "pkcs7" ? padding : undefined,
+      tag: mode === "GCM" && tagLength !== 128 ? tagLength : undefined,
+      ctr: mode === "CTR" && counterLength !== 64 ? counterLength : undefined,
+      aad: mode === "GCM" && showAad ? 1 : undefined,
+    });
+  });
   let aadFormat = $state<InputFormat>("text");
   let aadText = $state("");
   let aadFile = $state<FileValue | null>(null);
@@ -98,8 +114,11 @@
 
       const preview =
         operation === "encrypt" ? encodeData(result, encryptOutputFormat) : encodeData(result, decryptOutputFormat);
+      const algLabel = isXaes256Gcm(mode, key.length, iv?.length ?? 0)
+        ? "XAES-256-GCM"
+        : `AES-${key.length * 8}-${mode}`;
       historyStore.recordDebounced("cryptography", {
-        summary: `AES-${key.length * 8}-${mode} ${operation === "encrypt" ? t("crypto.aes.encrypt") : t("crypto.aes.decrypt")}`,
+        summary: `${algLabel} ${operation === "encrypt" ? t("crypto.aes.encrypt") : t("crypto.aes.decrypt")}`,
         inputPreview:
           dataFormat === "file" && dataFile ? `${dataFile.name} (${formatByteSize(dataFile.size)})` : dataText,
         outputPreview: preview.slice(0, 160),
@@ -179,9 +198,21 @@
       ? [
           { label: "12 B", bytes: 12 },
           { label: "16 B", bytes: 16 },
+          { label: "24 B (XAES)", bytes: 24 },
         ]
       : [{ label: "16 B", bytes: 16 }],
   );
+
+  let xaesActive = $derived.by(() => {
+    if (mode !== "GCM") return false;
+    try {
+      const kLen = keyFormat === "file" ? (keyFile?.bytes.length ?? 0) : keyText.trim() ? decodeData(keyText, keyFormat).length : 0;
+      const iLen = ivFormat === "file" ? (ivFile?.bytes.length ?? 0) : ivText.trim() ? decodeData(ivText, ivFormat).length : 0;
+      return isXaes256Gcm(mode, kLen, iLen);
+    } catch {
+      return false;
+    }
+  });
 </script>
 
 <div class="crypto-section">
@@ -282,6 +313,11 @@
     <div class="ecb-warning">
       {t("crypto.aes.ecbWarning")}
     </div>
+  {:else if xaesActive}
+    <div class="xaes-banner">
+      <Icon name="sparkles" size={14} />
+      <span>{t("crypto.aes.xaesActiveHint")}</span>
+    </div>
   {/if}
 
   <div class="inputs-stack">
@@ -356,6 +392,9 @@
             {operation === "encrypt" ? t("crypto.aes.ciphertext") : t("crypto.aes.plaintext")}
           </span>
           <span class="badge badge-success">{formatByteSize(outputBytes.length)} ({outputBytes.length} B)</span>
+          {#if xaesActive}
+            <span class="badge badge-primary">XAES-256-GCM</span>
+          {/if}
         </div>
 
         <div class="out-actions">
@@ -441,6 +480,17 @@
     border-radius: var(--radius-sm);
     background: var(--warning-soft);
     color: var(--warning);
+    font-size: 12px;
+  }
+
+  .xaes-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--accent-soft);
+    color: var(--accent);
     font-size: 12px;
   }
 

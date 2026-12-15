@@ -503,6 +503,59 @@ function gcmDecryptPure(
 }
 
 // ============================================================================
+// XAES-256-GCM Key Derivation (https://c2sp.org/XAES-256-GCM)
+// ============================================================================
+
+export function isXaes256Gcm(mode: AesMode, keyLength: number, ivLength: number): boolean {
+  return mode === "GCM" && keyLength === 32 && ivLength === 24;
+}
+
+function deriveXaes256GcmKeyAndNonce(
+  key32: Uint8Array,
+  nonce24: Uint8Array,
+): { derivedKey: Uint8Array<ArrayBuffer>; derivedNonce: Uint8Array<ArrayBuffer> } {
+  const cipher = new AesBlockCipher(key32);
+  // L = AES-256(K, 0^128)
+  const L = cipher.encryptBlock(new Uint8Array(16));
+  // K1 = dbl(L) in GF(2^128)
+  const K1 = new Uint8Array(16);
+  const msb = (L[0] & 0x80) !== 0;
+  for (let i = 0; i < 15; i++) {
+    K1[i] = ((L[i] << 1) | (L[i + 1] >>> 7)) & 0xff;
+  }
+  K1[15] = (L[15] << 1) & 0xff;
+  if (msb) {
+    K1[15] ^= 0x87;
+  }
+
+  // M1 = 0x00 || 0x01 || 'X' || 0x00 || N[0..11]
+  // M2 = 0x00 || 0x02 || 'X' || 0x00 || N[0..11]
+  const m1 = new Uint8Array(16);
+  m1[0] = 0x00;
+  m1[1] = 0x01;
+  m1[2] = 0x58; // 'X'
+  m1[3] = 0x00;
+  m1.set(nonce24.subarray(0, 12), 4);
+
+  const m2 = new Uint8Array(m1);
+  m2[1] = 0x02;
+
+  for (let i = 0; i < 16; i++) {
+    m1[i] ^= K1[i];
+    m2[i] ^= K1[i];
+  }
+
+  const derivedKey = new Uint8Array(new ArrayBuffer(32));
+  cipher.encryptBlock(m1, 0, derivedKey, 0);
+  cipher.encryptBlock(m2, 0, derivedKey, 16);
+
+  const derivedNonce = new Uint8Array(new ArrayBuffer(12));
+  derivedNonce.set(nonce24.subarray(12, 24));
+
+  return { derivedKey, derivedNonce };
+}
+
+// ============================================================================
 // Public Encrypt / Decrypt API
 // ============================================================================
 
@@ -539,16 +592,28 @@ export async function aesEncrypt(data: Uint8Array, opts: AesOptions): Promise<Ui
     return ecbEncrypt(opts.key, data, padding);
   }
 
+  // XAES-256-GCM: 256-bit key + 24-byte (192-bit) nonce in GCM mode
+  let effectiveKey = opts.key;
+  let effectiveIv = iv;
+  if (isXaes256Gcm(opts.mode, opts.key.length, iv.length)) {
+    const derived = deriveXaes256GcmKeyAndNonce(opts.key, iv);
+    effectiveKey = derived.derivedKey;
+    effectiveIv = derived.derivedNonce;
+  }
+
   // Use pure TS for 192-bit keys (Chromium rejects 192-bit AES in WebCrypto) or CBC NoPadding
-  const usePure = opts.key.length === 24 || (opts.mode === "CBC" && padding === "none") || !globalThis.crypto?.subtle;
+  const usePure =
+    effectiveKey.length === 24 || (opts.mode === "CBC" && padding === "none") || !globalThis.crypto?.subtle;
 
   if (!usePure) {
     try {
       if (opts.mode === "GCM") {
-        const cryptoKey = await crypto.subtle.importKey("raw", toArrayBuffer(opts.key), "AES-GCM", false, ["encrypt"]);
+        const cryptoKey = await crypto.subtle.importKey("raw", toArrayBuffer(effectiveKey), "AES-GCM", false, [
+          "encrypt",
+        ]);
         const alg: AesGcmParams = {
           name: "AES-GCM",
-          iv: toArrayBuffer(iv),
+          iv: toArrayBuffer(effectiveIv),
           tagLength,
           ...(aad.length > 0 ? { additionalData: toArrayBuffer(aad) } : {}),
         };
@@ -556,18 +621,22 @@ export async function aesEncrypt(data: Uint8Array, opts: AesOptions): Promise<Ui
         return new Uint8Array(out);
       }
       if (opts.mode === "CBC") {
-        const cryptoKey = await crypto.subtle.importKey("raw", toArrayBuffer(opts.key), "AES-CBC", false, ["encrypt"]);
+        const cryptoKey = await crypto.subtle.importKey("raw", toArrayBuffer(effectiveKey), "AES-CBC", false, [
+          "encrypt",
+        ]);
         const out = await crypto.subtle.encrypt(
-          { name: "AES-CBC", iv: toArrayBuffer(iv) },
+          { name: "AES-CBC", iv: toArrayBuffer(effectiveIv) },
           cryptoKey,
           toArrayBuffer(data),
         );
         return new Uint8Array(out);
       }
       if (opts.mode === "CTR") {
-        const cryptoKey = await crypto.subtle.importKey("raw", toArrayBuffer(opts.key), "AES-CTR", false, ["encrypt"]);
+        const cryptoKey = await crypto.subtle.importKey("raw", toArrayBuffer(effectiveKey), "AES-CTR", false, [
+          "encrypt",
+        ]);
         const out = await crypto.subtle.encrypt(
-          { name: "AES-CTR", counter: toArrayBuffer(iv), length: counterLength },
+          { name: "AES-CTR", counter: toArrayBuffer(effectiveIv), length: counterLength },
           cryptoKey,
           toArrayBuffer(data),
         );
@@ -578,9 +647,9 @@ export async function aesEncrypt(data: Uint8Array, opts: AesOptions): Promise<Ui
     }
   }
 
-  if (opts.mode === "CBC") return cbcEncryptPure(opts.key, iv, data, padding);
-  if (opts.mode === "CTR") return ctrCryptPure(opts.key, iv, data, counterLength);
-  return gcmEncryptPure(opts.key, iv, data, aad, tagLength / 8);
+  if (opts.mode === "CBC") return cbcEncryptPure(effectiveKey, effectiveIv, data, padding);
+  if (opts.mode === "CTR") return ctrCryptPure(effectiveKey, effectiveIv, data, counterLength);
+  return gcmEncryptPure(effectiveKey, effectiveIv, data, aad, tagLength / 8);
 }
 
 export async function aesDecrypt(data: Uint8Array, opts: AesOptions): Promise<Uint8Array<ArrayBuffer>> {
@@ -591,15 +660,28 @@ export async function aesDecrypt(data: Uint8Array, opts: AesOptions): Promise<Ui
     return ecbDecrypt(opts.key, data, padding);
   }
 
-  const usePure = opts.key.length === 24 || (opts.mode === "CBC" && padding === "none") || !globalThis.crypto?.subtle;
+  // XAES-256-GCM: 256-bit key + 24-byte (192-bit) nonce in GCM mode
+  let effectiveKey = opts.key;
+  let effectiveIv = iv;
+  const xaes = isXaes256Gcm(opts.mode, opts.key.length, iv.length);
+  if (xaes) {
+    const derived = deriveXaes256GcmKeyAndNonce(opts.key, iv);
+    effectiveKey = derived.derivedKey;
+    effectiveIv = derived.derivedNonce;
+  }
+
+  const usePure =
+    effectiveKey.length === 24 || (opts.mode === "CBC" && padding === "none") || !globalThis.crypto?.subtle;
 
   if (!usePure) {
     try {
       if (opts.mode === "GCM") {
-        const cryptoKey = await crypto.subtle.importKey("raw", toArrayBuffer(opts.key), "AES-GCM", false, ["decrypt"]);
+        const cryptoKey = await crypto.subtle.importKey("raw", toArrayBuffer(effectiveKey), "AES-GCM", false, [
+          "decrypt",
+        ]);
         const alg: AesGcmParams = {
           name: "AES-GCM",
-          iv: toArrayBuffer(iv),
+          iv: toArrayBuffer(effectiveIv),
           tagLength,
           ...(aad.length > 0 ? { additionalData: toArrayBuffer(aad) } : {}),
         };
@@ -607,18 +689,22 @@ export async function aesDecrypt(data: Uint8Array, opts: AesOptions): Promise<Ui
         return new Uint8Array(out);
       }
       if (opts.mode === "CBC") {
-        const cryptoKey = await crypto.subtle.importKey("raw", toArrayBuffer(opts.key), "AES-CBC", false, ["decrypt"]);
+        const cryptoKey = await crypto.subtle.importKey("raw", toArrayBuffer(effectiveKey), "AES-CBC", false, [
+          "decrypt",
+        ]);
         const out = await crypto.subtle.decrypt(
-          { name: "AES-CBC", iv: toArrayBuffer(iv) },
+          { name: "AES-CBC", iv: toArrayBuffer(effectiveIv) },
           cryptoKey,
           toArrayBuffer(data),
         );
         return new Uint8Array(out);
       }
       if (opts.mode === "CTR") {
-        const cryptoKey = await crypto.subtle.importKey("raw", toArrayBuffer(opts.key), "AES-CTR", false, ["decrypt"]);
+        const cryptoKey = await crypto.subtle.importKey("raw", toArrayBuffer(effectiveKey), "AES-CTR", false, [
+          "decrypt",
+        ]);
         const out = await crypto.subtle.decrypt(
-          { name: "AES-CTR", counter: toArrayBuffer(iv), length: counterLength },
+          { name: "AES-CTR", counter: toArrayBuffer(effectiveIv), length: counterLength },
           cryptoKey,
           toArrayBuffer(data),
         );
@@ -626,7 +712,9 @@ export async function aesDecrypt(data: Uint8Array, opts: AesOptions): Promise<Ui
       }
     } catch (e) {
       if (opts.mode === "GCM") {
-        throw new Error("AES-GCM authentication failed (invalid tag, key, IV, AAD, or corrupted ciphertext)");
+        throw new Error(
+          `${xaes ? "XAES-256-GCM" : "AES-GCM"} authentication failed (invalid tag, key, IV, AAD, or corrupted ciphertext)`,
+        );
       }
       if (opts.mode === "CBC") {
         throw new Error("AES-CBC decryption failed (wrong key, IV, padding, or corrupted ciphertext)");
@@ -635,7 +723,7 @@ export async function aesDecrypt(data: Uint8Array, opts: AesOptions): Promise<Ui
     }
   }
 
-  if (opts.mode === "CBC") return cbcDecryptPure(opts.key, iv, data, padding);
-  if (opts.mode === "CTR") return ctrCryptPure(opts.key, iv, data, counterLength);
-  return gcmDecryptPure(opts.key, iv, data, aad, tagLength / 8);
+  if (opts.mode === "CBC") return cbcDecryptPure(effectiveKey, effectiveIv, data, padding);
+  if (opts.mode === "CTR") return ctrCryptPure(effectiveKey, effectiveIv, data, counterLength);
+  return gcmDecryptPure(effectiveKey, effectiveIv, data, aad, tagLength / 8);
 }
