@@ -14,6 +14,10 @@ import {
   clearAllPresentationRecords,
   deletePresentationRecord,
 } from "../../tools/powerpoint/pptx-storage";
+import {
+  clearAllRecordingRecords,
+  deleteRecordingRecord,
+} from "../../tools/audio-recorder/recorder-storage";
 
 export interface HistoryEntry {
   id: string;
@@ -308,6 +312,8 @@ class HistoryStore {
       void deleteBookRecord(id);
     } else if (existing?.toolId === "powerpoint") {
       void deletePresentationRecord(id);
+    } else if (existing?.toolId === "audio-recorder") {
+      void deleteRecordingRecord(id);
     }
 
     if (this.useFallback || !this.db) {
@@ -333,6 +339,8 @@ class HistoryStore {
         void clearAllBookRecords();
       } else if (toolId === "powerpoint") {
         void clearAllPresentationRecords();
+      } else if (toolId === "audio-recorder") {
+        void clearAllRecordingRecords();
       }
       if (this.useFallback || !this.db) {
         this.persistFallback();
@@ -350,6 +358,7 @@ class HistoryStore {
       void deleteDocumentsByTool();
       void clearAllBookRecords();
       void clearAllPresentationRecords();
+      void clearAllRecordingRecords();
       for (const docToolId of DOCUMENT_TOOL_IDS) {
         setLastOpenedDocId(docToolId, null);
       }

@@ -1,8 +1,15 @@
 import { router } from "../../lib/router/router.svelte";
 
-export type CryptoTab = "aes" | "chacha20" | "asymmetric" | "totp" | "pwhash";
+export type CryptoTab = "aes" | "chacha20" | "asymmetric" | "totp" | "pwhash" | "jwt";
 
-export const VALID_CRYPTO_TABS: readonly CryptoTab[] = ["aes", "chacha20", "asymmetric", "totp", "pwhash"] as const;
+export const VALID_CRYPTO_TABS: readonly CryptoTab[] = [
+  "aes",
+  "chacha20",
+  "asymmetric",
+  "totp",
+  "pwhash",
+  "jwt",
+] as const;
 
 type QueryValue = string | number | boolean | undefined;
 

@@ -5,6 +5,7 @@
   import AesPanel from "./AesPanel.svelte";
   import AsymmetricPanel from "./AsymmetricPanel.svelte";
   import ChaCha20Panel from "./ChaCha20Panel.svelte";
+  import JwtPanel from "./JwtPanel.svelte";
   import PasswordHashPanel from "./PasswordHashPanel.svelte";
   import TotpPanel from "./TotpPanel.svelte";
   import { readQueryEnum, switchCryptoTabUrl, VALID_CRYPTO_TABS, type CryptoTab } from "./url-state";
@@ -46,6 +47,10 @@
         <Icon name="shield" size={15} />
         <span>{t("crypto.tab.pwhash")}</span>
       </button>
+      <button type="button" class:active={activeTab === "jwt"} onclick={() => selectTab("jwt")}>
+        <Icon name="file-json" size={15} />
+        <span>{t("crypto.tab.jwt")}</span>
+      </button>
     </div>
   </div>
 
@@ -57,8 +62,10 @@
     <AsymmetricPanel />
   {:else if activeTab === "totp"}
     <TotpPanel />
-  {:else}
+  {:else if activeTab === "pwhash"}
     <PasswordHashPanel />
+  {:else}
+    <JwtPanel />
   {/if}
 </div>
 

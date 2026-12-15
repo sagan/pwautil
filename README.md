@@ -41,10 +41,10 @@ Try it at https://pwautil.sagan.me/ .
 
 ### Encoding & Crypto
 
-- **Base64 Encoder / Decoder** (`base64`) — UTF-8 safe Base64 and URL-Safe Base64 conversion, plus file-to-Data-URL encoding.
+- **Base64 & Binary-to-Text Codec** (`base64`) — Encode and decode Base64 (Standard / URL-Safe / MIME), Base32 (RFC 4648 / Base32hex / Crockford / z-base-32), Base16 (Hex), Base2 (Binary), Base36, Base45 (RFC 9285), Base58 (Bitcoin / Flickr / Ripple), Base62, Base85 (Adobe Ascii85 / Z85 / RFC 1924 / btoa), basE91, Base122 (UTF-8), UUencode, XXencode, and Quoted-Printable, with UTF-8/Hex byte modes, all-scheme comparison, and file encoding / Data URL export.
 - **URL Codec & Parser** (`url-codec`) — Encode/decode full URIs or components and inspect parsed protocol, host, path, and query parameters.
-- **JWT Decoder** (`jwt-decoder`) — Decode JWT headers and payloads locally with automatic expiration (`exp`, `nbf`, `iat`) status checks.
 - **Hash & HMAC Generator** (`hash-generator`) — Compute SHA-1, SHA-256, SHA-384, SHA-512, and HMAC digests via the Web Crypto API.
+- **Cryptography** (`cryptography`) — AES/ChaCha20 encryption & decryption, RSA & Ed25519 keygen/sign/verify, TOTP generator, Password Hash compute/verify, and JWT encode/decode/verify.
 
 ### Text & Dev
 
@@ -54,7 +54,7 @@ Try it at https://pwautil.sagan.me/ .
 
 ### Generators & Time
 
-- **Timestamp Converter** (`timestamp`) — Convert between Unix timestamps (seconds/milliseconds) and Local, UTC, ISO 8601, and relative times.
+- **Date & Time** (`timestamp`) — Multi-calendar (Chinese Lunar, 24 Solar Terms, CN/JP/US/EU holidays, Japanese Era, Islamic & Hebrew calendars), Local & World Clock with interactive timezone converter, Stopwatch/Countdown/Pomodoro timer, universal timestamp & multi-format date parser/batch converter, and Date Calculator.
 - **Password, Key & UUID Generator** (`uuid-password`) — Cryptographically secure password generator with entropy estimation, Base64/Hex secret keys, and bulk UUID v4 generation.
 - **Color Converter & Contrast** (`color-converter`) — Convert between HEX, RGB, and HSL, check WCAG contrast ratios, and generate color shades.
 
