@@ -94,6 +94,11 @@ const FFMPEG_CORE_JS_KEY = `https://pwautil.cache/ffmpeg-core/${FFMPEG_CORE_VERS
 const FFMPEG_CORE_WASM_KEY = `https://pwautil.cache/ffmpeg-core/${FFMPEG_CORE_VERSION}/ffmpeg-core.wasm`;
 const FFMPEG_ESTIMATED_BYTES = 115_000 + 32_130_000;
 
+const PANDOC_WASM_VERSION = "1.2.0";
+const PANDOC_CACHE_NAME = `pwautil-pandoc-wasm-v${PANDOC_WASM_VERSION}`;
+const PANDOC_WASM_KEY = `https://pwautil.cache/pandoc-wasm/${PANDOC_WASM_VERSION}/pandoc.wasm`;
+const PANDOC_ESTIMATED_BYTES = 62_515_002;
+
 const WASM_CACHE_NAME = "wasm-codecs";
 const DOCX_CACHE_NAME = "docx-engine";
 const MERMAID_CACHE_NAME = "mermaid-engine";
@@ -174,6 +179,15 @@ export async function getAllRuntimeResources(): Promise<RuntimeResourceItem[]> {
       nameKey: "data.res.ffmpeg.name",
       descKey: "data.res.ffmpeg.desc",
       estimatedBytes: FFMPEG_ESTIMATED_BYTES,
+      requiredForAll: true,
+      source: "cdn",
+    },
+    {
+      id: "pandoc-wasm",
+      toolId: "document-converter",
+      nameKey: "data.res.pandocWasm.name",
+      descKey: "data.res.pandocWasm.desc",
+      estimatedBytes: PANDOC_ESTIMATED_BYTES,
       requiredForAll: true,
       source: "cdn",
     },
@@ -274,6 +288,19 @@ async function checkFfmpegStatusDirect(): Promise<RuntimeResourceStatus> {
     if (!jsRes || !wasmRes) return { cached: false, sizeBytes: 0, cachedFiles: (jsRes ? 1 : 0) + (wasmRes ? 1 : 0), totalFiles: 2 };
     const [jsLen, wasmLen] = await Promise.all([getResponseSize(jsRes), getResponseSize(wasmRes)]);
     return { cached: true, sizeBytes: jsLen + wasmLen, cachedFiles: 2, totalFiles: 2 };
+  } catch {
+    return { cached: false, sizeBytes: 0 };
+  }
+}
+
+async function checkPandocStatusDirect(): Promise<RuntimeResourceStatus> {
+  if (!isCacheSupported()) return { cached: false, sizeBytes: 0 };
+  try {
+    const cache = await caches.open(PANDOC_CACHE_NAME);
+    const wasmRes = await cache.match(PANDOC_WASM_KEY);
+    if (!wasmRes) return { cached: false, sizeBytes: 0, cachedFiles: 0, totalFiles: 1 };
+    const wasmLen = await getResponseSize(wasmRes);
+    return { cached: wasmLen > 0, sizeBytes: wasmLen, cachedFiles: wasmLen > 0 ? 1 : 0, totalFiles: 1 };
   } catch {
     return { cached: false, sizeBytes: 0 };
   }
@@ -474,10 +501,11 @@ export async function inspectAllResources(): Promise<{
   statuses: Record<string, RuntimeResourceStatus>;
   overview: CacheStorageOverview;
 }> {
-  const [resources, manifest, ffmpegStatus, ocrStatuses, dictStatus, hwStatus, kuromojiStatus, overview] = await Promise.all([
+  const [resources, manifest, ffmpegStatus, pandocStatus, ocrStatuses, dictStatus, hwStatus, kuromojiStatus, overview] = await Promise.all([
     getAllRuntimeResources(),
     loadSameOriginManifest(),
     checkFfmpegStatusDirect(),
+    checkPandocStatusDirect(),
     checkOcrStatusesDirect(),
     checkDictCacheStatus(),
     checkHwCacheStatus(),
@@ -493,6 +521,7 @@ export async function inspectAllResources(): Promise<{
 
   const statuses: Record<string, RuntimeResourceStatus> = {
     "ffmpeg-core": ffmpegStatus,
+    "pandoc-wasm": pandocStatus,
     ...ocrStatuses,
     "ime-zh": { cached: dictStatus.zhCached, sizeBytes: dictStatus.zhBytes },
     "ime-ja": { cached: dictStatus.jaCached, sizeBytes: dictStatus.jaBytes },
@@ -645,6 +674,14 @@ export async function downloadRuntimeResource(
     return;
   }
 
+  if (id === "pandoc-wasm") {
+    const mod = await import("../../tools/document-converter/pandoc-engine");
+    await mod.prefetchPandocCache((p) => {
+      onProgress?.({ loadedBytes: p.loadedBytes, totalBytes: p.totalBytes, percent: p.percent });
+    }, signal);
+    return;
+  }
+
   if (id === "ocr-runtime") {
     const mod = await import("../../tools/ocr/ocr-engine");
     await mod.prefetchOcrRuntime((p) => {
@@ -730,6 +767,13 @@ export async function deleteRuntimeResource(id: string): Promise<void> {
   if (id === "ffmpeg-core") {
     if (isCacheSupported()) {
       await caches.delete(FFMPEG_CACHE_NAME).catch(() => false);
+    }
+    return;
+  }
+
+  if (id === "pandoc-wasm") {
+    if (isCacheSupported()) {
+      await caches.delete(PANDOC_CACHE_NAME).catch(() => false);
     }
     return;
   }
