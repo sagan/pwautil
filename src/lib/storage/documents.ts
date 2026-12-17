@@ -1,4 +1,4 @@
-export type DocumentToolId = "word" | "excel" | "markdown" | "svg-editor" | "mermaid";
+export type DocumentToolId = "word" | "excel" | "markdown" | "svg-editor" | "mermaid" | "wifi-planner";
 
 export const DOCUMENT_TOOL_IDS: readonly DocumentToolId[] = [
   "word",
@@ -6,6 +6,7 @@ export const DOCUMENT_TOOL_IDS: readonly DocumentToolId[] = [
   "markdown",
   "svg-editor",
   "mermaid",
+  "wifi-planner",
 ];
 
 export function isDocumentToolId(id: string): id is DocumentToolId {
@@ -118,6 +119,27 @@ export async function getDocument<TPayload = unknown>(id: string): Promise<Store
     });
   } catch {
     return null;
+  }
+}
+
+export async function listDocumentsByTool<TPayload = unknown>(
+  toolId: DocumentToolId,
+): Promise<StoredDocument<TPayload>[]> {
+  try {
+    const db = await openDocDB();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(DOC_STORE_NAME, "readonly");
+      const index = tx.objectStore(DOC_STORE_NAME).index("toolId");
+      const req = index.getAll(toolId);
+      req.onsuccess = () => {
+        const list = (req.result as StoredDocument<TPayload>[]) || [];
+        list.sort((a, b) => b.updatedAt - a.updatedAt);
+        resolve(list);
+      };
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return [];
   }
 }
 

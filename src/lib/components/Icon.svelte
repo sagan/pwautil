@@ -152,6 +152,15 @@
     <circle cx="18" cy="19" r="3" />
     <line x1="8.59" x2="15.42" y1="13.51" y2="17.49" />
     <line x1="15.41" x2="8.59" y1="6.51" y2="10.49" />
+  {:else if name === "wifi"}
+    <path d="M12 20h.01" />
+    <path d="M2 8.82a15 15 0 0 1 20 0" />
+    <path d="M5 12.859a10 10 0 0 1 14 0" />
+    <path d="M8.5 16.429a5 5 0 0 1 7 0" />
+  {:else if name === "alert-triangle"}
+    <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
+    <path d="M12 9v4" />
+    <path d="M12 17h.01" />
   {:else if name === "wifi-off"}
     <path d="M12 20h.01" />
     <path d="M8.5 16.429a5 5 0 0 1 7 0" />
