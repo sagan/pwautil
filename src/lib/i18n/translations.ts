@@ -95,6 +95,10 @@ export const translations: Record<Locale, Record<string, string>> = {
     "data.res.imageEditorWasm.desc": "WebP / AVIF / JPEG XL / JPEG 2000 / SVG (resvg) 编解码 WASM 模块",
     "data.res.docxEngine.name": "Word 文档排版与渲染引擎",
     "data.res.docxEngine.desc": "@superdoc/docx-engine 核心脚本及工作线程，用于本地编辑与导出 .docx 文档",
+    "data.res.ipDbCountry.name": "IP 国家 / 地区数据库 (ip-to-country.mmdb)",
+    "data.res.ipDbCountry.desc": "iplocate 每日更新的 IPv4 / IPv6 国家归属离线 MMDB 数据库",
+    "data.res.ipDbAsn.name": "IP ASN 自治域数据库 (ip-to-asn.mmdb)",
+    "data.res.ipDbAsn.desc": "可选：iplocate 每日更新的 IPv4 / IPv6 ASN 编号、组织与域名离线 MMDB 数据库",
 
     "pwa.offlineReady": "已缓存 · 离线可用",
     "pwa.offline": "离线模式",
@@ -3573,6 +3577,10 @@ export const translations: Record<Locale, Record<string, string>> = {
     "data.res.imageEditorWasm.desc": "WebP, AVIF, JPEG XL, JPEG 2000 & SVG (resvg) WASM codec modules",
     "data.res.docxEngine.name": "Word Document Layout Engine",
     "data.res.docxEngine.desc": "@superdoc/docx-engine core bundle and workers for local .docx editing & export",
+    "data.res.ipDbCountry.name": "IP Country Database (ip-to-country.mmdb)",
+    "data.res.ipDbCountry.desc": "Daily-updated IPv4 / IPv6 country geolocation offline MMDB database from iplocate",
+    "data.res.ipDbAsn.name": "IP ASN Database (ip-to-asn.mmdb)",
+    "data.res.ipDbAsn.desc": "Optional: daily-updated IPv4 / IPv6 ASN, organization, and domain offline MMDB database from iplocate",
 
     "pwa.offlineReady": "Cached · Offline Ready",
     "pwa.offline": "Offline",

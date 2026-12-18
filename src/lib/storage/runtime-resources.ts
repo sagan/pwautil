@@ -29,6 +29,12 @@ import {
   clearKuromojiDictCache,
   prefetchKuromojiDict,
 } from "../../tools/japanese-analyzer/kuromoji-dict";
+import {
+  DB_SPECS,
+  deleteCachedDatabase,
+  downloadAndCacheDatabase,
+  inspectCachedDatabases,
+} from "../../tools/ip-lookup/mmdb-store";
 
 export interface ResourceProgress {
   loadedBytes: number;
@@ -272,6 +278,24 @@ export async function getAllRuntimeResources(): Promise<RuntimeResourceItem[]> {
       requiredForAll: manifest.docxEngine.length > 0,
       source: "local",
     },
+    {
+      id: "ip-db-country",
+      toolId: "ip-lookup",
+      nameKey: "data.res.ipDbCountry.name",
+      descKey: "data.res.ipDbCountry.desc",
+      estimatedBytes: DB_SPECS.country.estimatedBytes,
+      requiredForAll: true,
+      source: "cdn",
+    },
+    {
+      id: "ip-db-asn",
+      toolId: "ip-lookup",
+      nameKey: "data.res.ipDbAsn.name",
+      descKey: "data.res.ipDbAsn.desc",
+      estimatedBytes: DB_SPECS.asn.estimatedBytes,
+      requiredForAll: false,
+      source: "cdn",
+    },
   ];
 
   return items;
@@ -501,7 +525,7 @@ export async function inspectAllResources(): Promise<{
   statuses: Record<string, RuntimeResourceStatus>;
   overview: CacheStorageOverview;
 }> {
-  const [resources, manifest, ffmpegStatus, pandocStatus, ocrStatuses, dictStatus, hwStatus, kuromojiStatus, overview] = await Promise.all([
+  const [resources, manifest, ffmpegStatus, pandocStatus, ocrStatuses, dictStatus, hwStatus, kuromojiStatus, ipDbMeta, overview] = await Promise.all([
     getAllRuntimeResources(),
     loadSameOriginManifest(),
     checkFfmpegStatusDirect(),
@@ -510,6 +534,7 @@ export async function inspectAllResources(): Promise<{
     checkDictCacheStatus(),
     checkHwCacheStatus(),
     checkKuromojiDictStatus(),
+    inspectCachedDatabases(),
     inspectCacheOverview(),
   ]);
 
@@ -535,6 +560,14 @@ export async function inspectAllResources(): Promise<{
     "archive-wasm": archiveStatus,
     "image-editor-wasm": imageEditorStatus,
     "docx-engine": docxStatus,
+    "ip-db-country": {
+      cached: Boolean(ipDbMeta.country),
+      sizeBytes: ipDbMeta.country?.sizeBytes ?? 0,
+    },
+    "ip-db-asn": {
+      cached: Boolean(ipDbMeta.asn),
+      sizeBytes: ipDbMeta.asn?.sizeBytes ?? 0,
+    },
   };
 
   return { resources, statuses, overview };
@@ -760,6 +793,16 @@ export async function downloadRuntimeResource(
 
   if (id === "docx-engine") {
     await prefetchSameOriginEntries(DOCX_CACHE_NAME, manifest.docxEngine, "text/javascript", onProgress, signal);
+    return;
+  }
+
+  if (id === "ip-db-country") {
+    await downloadAndCacheDatabase("country", { signal, onProgress });
+    return;
+  }
+
+  if (id === "ip-db-asn") {
+    await downloadAndCacheDatabase("asn", { signal, onProgress });
   }
 }
 
@@ -836,6 +879,16 @@ export async function deleteRuntimeResource(id: string): Promise<void> {
 
   if (id === "docx-engine") {
     await deleteSameOriginEntries(DOCX_CACHE_NAME, manifest.docxEngine);
+    return;
+  }
+
+  if (id === "ip-db-country") {
+    await deleteCachedDatabase("country");
+    return;
+  }
+
+  if (id === "ip-db-asn") {
+    await deleteCachedDatabase("asn");
   }
 }
 
