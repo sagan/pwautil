@@ -360,7 +360,7 @@
 
 <div class="spectrum-wrap panel">
   <div class="spectrum-scroll">
-    <div class="spectrum-table" style="min-width: {trackMinWidth + 325}px">
+    <div class="spectrum-table" style="--track-min-w: {trackMinWidth}px">
       <!-- Header Row -->
       <div class="spec-row spec-header-row">
         <div class="ap-col ap-header-col">
@@ -756,11 +756,13 @@
   .spectrum-scroll {
     overflow-x: auto;
     width: 100%;
+    container-type: inline-size;
   }
 
   .spectrum-table {
     display: flex;
     flex-direction: column;
+    min-width: calc(var(--track-min-w) + 325px);
   }
 
   .spec-row {
@@ -1322,5 +1324,50 @@
 
   .swatch-overlap {
     background: var(--danger);
+  }
+
+  /* Mobile / narrow screens: stack AP controls above each aligned spectrum row
+     so the full viewport width is available for both controls and spectrum chart */
+  @media (max-width: 768px) {
+    .spectrum-table {
+      min-width: var(--track-min-w);
+    }
+
+    .spec-row {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .ap-col {
+      width: 100cqw;
+      max-width: 100%;
+      border-right: none;
+      border-bottom: 1px dashed var(--border);
+      padding: 7px 10px;
+    }
+
+    .ap-header-col {
+      border-bottom: 1px solid var(--border-strong);
+    }
+
+    .ap-track {
+      min-height: 44px;
+    }
+
+    .ap-bar {
+      top: 6px;
+      bottom: 6px;
+    }
+
+    .summary-label-col {
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 10px;
+    }
+
+    .summary-track {
+      min-height: 30px;
+    }
   }
 </style>

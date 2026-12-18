@@ -8,8 +8,16 @@
   import { historyStore } from "../../lib/storage/history.svelte";
   import { t } from "../../lib/i18n/i18n.svelte";
   import { buildQrText, parseQrPayload, type QrContentType, type WifiSecurity } from "./qr-payload";
+  import {
+    BARCODE_FORMATS,
+    decodeWithZxing,
+    renderBarcodeToCanvas,
+    renderBarcodeToSvg,
+    type BarcodeFormatId,
+  } from "./barcode";
 
   type Mode = "generate" | "scan";
+  type CodeKind = "qr" | "barcode";
   type ErrorCorrection = "L" | "M" | "Q" | "H";
 
   const SAMPLE_TEXT = "https://pwautil.app";
@@ -27,6 +35,7 @@
 
   const params = createToolParams<{
     mode: Mode;
+    codeKind: CodeKind;
     qrType: QrContentType;
     text: string;
     wifiSec: WifiSecurity;
@@ -51,8 +60,16 @@
     margin: number;
     fg: string;
     bg: string;
+    barcodeFormat: BarcodeFormatId;
+    barcodeText: string;
+    barcodeWidth: number;
+    barcodeHeight: number;
+    barcodeMargin: number;
+    barcodeDisplayValue: boolean;
+    barcodeFontSize: number;
   }>({
     mode: "generate",
+    codeKind: "qr",
     qrType: "text",
     text: "",
     wifiSec: "WPA",
@@ -77,6 +94,13 @@
     margin: 2,
     fg: "#000000",
     bg: "#ffffff",
+    barcodeFormat: "CODE128",
+    barcodeText: "",
+    barcodeWidth: 2,
+    barcodeHeight: 100,
+    barcodeMargin: 10,
+    barcodeDisplayValue: true,
+    barcodeFontSize: 18,
   });
 
   // Generator state
@@ -87,6 +111,9 @@
   let selectedFile = $state<{ name: string; size: number; bytes: Uint8Array | null } | null>(null);
   let genFileInputEl = $state<HTMLInputElement | null>(null);
 
+  let activeBarcodeMeta = $derived(
+    BARCODE_FORMATS.find((f) => f.id === params.state.barcodeFormat) ?? BARCODE_FORMATS[0],
+  );
   let generatedText = $derived(buildQrText(params.state));
   let qrPayload = $derived<string | QRCode.QRCodeSegment[] | null>(
     selectedFile
@@ -95,8 +122,15 @@
         : null
       : generatedText || null,
   );
-  let hasGenInput = $derived(Boolean(selectedFile || generatedText || hasActiveTypeFields()));
-  let canExport = $derived(Boolean(qrPayload && !genError));
+  let hasPreviewTarget = $derived(
+    params.state.codeKind === "barcode" ? Boolean(params.state.barcodeText.trim()) : Boolean(qrPayload),
+  );
+  let hasGenInput = $derived(
+    params.state.codeKind === "barcode"
+      ? Boolean(params.state.barcodeText)
+      : Boolean(selectedFile || generatedText || hasActiveTypeFields()),
+  );
+  let canExport = $derived(hasPreviewTarget && !genError);
 
   function hasActiveTypeFields(): boolean {
     const s = params.state;
@@ -123,6 +157,10 @@
     clearGenFile();
     genError = "";
     const s = params.state;
+    if (s.codeKind === "barcode") {
+      s.barcodeText = activeBarcodeMeta.sample;
+      return;
+    }
     switch (s.qrType) {
       case "wifi":
         s.wifiSec = "WPA";
@@ -164,6 +202,10 @@
     clearGenFile();
     genError = "";
     const s = params.state;
+    if (s.codeKind === "barcode") {
+      s.barcodeText = "";
+      return;
+    }
     switch (s.qrType) {
       case "wifi":
         s.wifiSec = "WPA";
@@ -206,6 +248,7 @@
   let videoEl = $state<HTMLVideoElement | null>(null);
   let hasPreview = $state(false);
   let scanResult = $state("");
+  let scanFormat = $state("");
   let scanError = $state("");
   let cameraActive = $state(false);
   let facingMode = $state<"environment" | "user">("environment");
@@ -215,14 +258,48 @@
   let lastScanTick = 0;
   let offscreenCanvas: HTMLCanvasElement | null = null;
 
-  // Generate QR code whenever inputs change
+  // Generate QR code or barcode whenever inputs change
   $effect(() => {
     params.syncToUrl();
     if (params.state.mode !== "generate") return;
 
+    const canvas = qrCanvas;
+
+    if (params.state.codeKind === "barcode") {
+      const bcText = params.state.barcodeText.trim();
+      if (!bcText || !canvas) {
+        genError = "";
+        return;
+      }
+      try {
+        renderBarcodeToCanvas(canvas, bcText, {
+          format: params.state.barcodeFormat,
+          width: params.state.barcodeWidth,
+          height: params.state.barcodeHeight,
+          margin: params.state.barcodeMargin,
+          displayValue: params.state.barcodeDisplayValue,
+          fontSize: params.state.barcodeFontSize,
+          lineColor: params.state.fg || "#000000",
+          background: params.state.bg || "#ffffff",
+        });
+        genError = "";
+        historyStore.recordDebounced("qr-code", {
+          summary: `${t("qr.kindBarcode")} (${activeBarcodeMeta.label}): ${bcText.slice(0, 40)}`,
+          inputPreview: bcText,
+          outputPreview: `${activeBarcodeMeta.label}`,
+          params: { ...params.state },
+        });
+      } catch {
+        // Clear stale canvas pixels if validation failed
+        const ctx = canvas.getContext("2d");
+        ctx?.clearRect(0, 0, canvas.width, canvas.height);
+        genError = t("qr.barcodeInvalid", { format: activeBarcodeMeta.label });
+      }
+      return;
+    }
+
     const payload = qrPayload;
     const file = selectedFile;
-    const canvas = qrCanvas;
     if (!payload || !canvas) {
       if (!file || file.bytes !== null) {
         genError = "";
@@ -331,30 +408,47 @@
     if (!qrCanvas || !canExport) return;
     const a = document.createElement("a");
     a.href = qrCanvas.toDataURL("image/png");
-    a.download = "qrcode.png";
+    a.download = params.state.codeKind === "barcode" ? "barcode.png" : "qrcode.png";
     a.click();
   }
 
   async function downloadSvg() {
-    if (!qrPayload || !canExport) return;
+    if (!canExport) return;
     try {
-      const size = Math.min(512, Math.max(128, Number(params.state.size) || 256));
-      const margin = Math.min(8, Math.max(0, Number(params.state.margin) || 0));
-      const svg = await QRCode.toString(qrPayload, {
-        type: "svg",
-        errorCorrectionLevel: params.state.ec,
-        width: size,
-        margin,
-        color: {
-          dark: params.state.fg || "#000000",
-          light: params.state.bg || "#ffffff",
-        },
-      });
+      let svg: string;
+      if (params.state.codeKind === "barcode") {
+        const bcText = params.state.barcodeText.trim();
+        if (!bcText) return;
+        svg = renderBarcodeToSvg(bcText, {
+          format: params.state.barcodeFormat,
+          width: params.state.barcodeWidth,
+          height: params.state.barcodeHeight,
+          margin: params.state.barcodeMargin,
+          displayValue: params.state.barcodeDisplayValue,
+          fontSize: params.state.barcodeFontSize,
+          lineColor: params.state.fg || "#000000",
+          background: params.state.bg || "#ffffff",
+        });
+      } else {
+        if (!qrPayload) return;
+        const size = Math.min(512, Math.max(128, Number(params.state.size) || 256));
+        const margin = Math.min(8, Math.max(0, Number(params.state.margin) || 0));
+        svg = await QRCode.toString(qrPayload, {
+          type: "svg",
+          errorCorrectionLevel: params.state.ec,
+          width: size,
+          margin,
+          color: {
+            dark: params.state.fg || "#000000",
+            light: params.state.bg || "#ffffff",
+          },
+        });
+      }
       const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = "qrcode.svg";
+      a.download = params.state.codeKind === "barcode" ? "barcode.svg" : "qrcode.svg";
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
@@ -401,6 +495,99 @@
     ctx.restore();
   }
 
+  function drawZxingOverlay(ctx: CanvasRenderingContext2D, points: { x: number; y: number }[]) {
+    if (points.length === 0) return;
+    ctx.save();
+    ctx.strokeStyle = "#22c55e";
+    ctx.fillStyle = "#22c55e";
+    const lw = Math.max(3, Math.round(ctx.canvas.width / 120));
+    ctx.lineWidth = lw;
+    if (points.length >= 3) {
+      ctx.beginPath();
+      ctx.moveTo(points[0].x, points[0].y);
+      for (let i = 1; i < points.length; i++) {
+        ctx.lineTo(points[i].x, points[i].y);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    } else if (points.length === 2) {
+      // 1D barcode: draw scan line across endpoints + endpoint circles
+      ctx.beginPath();
+      ctx.moveTo(points[0].x, points[0].y);
+      ctx.lineTo(points[1].x, points[1].y);
+      ctx.stroke();
+      for (const p of points) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, lw * 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  interface DecodedCode {
+    text: string;
+    format: string;
+    qrLocation?: ReturnType<typeof jsQR> extends infer R ? (R extends { location: infer L } ? L : never) : never;
+    zxingPoints?: { x: number; y: number }[];
+  }
+
+  function decodeSyncFromImageData(imageData: ImageData, width: number, height: number): DecodedCode | null {
+    const qr = jsQR(imageData.data, width, height, { inversionAttempts: "attemptBoth" });
+    if (qr && qr.data) {
+      return { text: qr.data, format: "QR Code", qrLocation: qr.location };
+    }
+    const zxing = decodeWithZxing(imageData, width, height);
+    if (zxing) {
+      return { text: zxing.text, format: zxing.format, zxingPoints: zxing.points };
+    }
+    return null;
+  }
+
+  async function decodeWithNativeDetector(canvas: HTMLCanvasElement): Promise<DecodedCode | null> {
+    if (!("BarcodeDetector" in window)) return null;
+    try {
+      const Detector = (
+        window as unknown as {
+          BarcodeDetector: {
+            getSupportedFormats?: () => Promise<string[]>;
+            new (opts?: { formats: string[] }): {
+              detect: (img: ImageBitmapSource) => Promise<{ rawValue: string; format?: string }[]>;
+            };
+          };
+        }
+      ).BarcodeDetector;
+      const formats = Detector.getSupportedFormats
+        ? await Detector.getSupportedFormats()
+        : [
+            "qr_code",
+            "code_128",
+            "code_39",
+            "code_93",
+            "codabar",
+            "ean_13",
+            "ean_8",
+            "itf",
+            "upc_a",
+            "upc_e",
+            "data_matrix",
+            "aztec",
+            "pdf417",
+          ];
+      const detector = new Detector({ formats });
+      const detected = await detector.detect(canvas);
+      if (detected.length > 0 && detected[0].rawValue) {
+        return {
+          text: detected[0].rawValue,
+          format: detected[0].format ? detected[0].format.toUpperCase() : "Barcode",
+        };
+      }
+    } catch {
+      // Ignore BarcodeDetector errors and fall through
+    }
+    return null;
+  }
+
   async function decodeImageSource(
     source: HTMLImageElement | HTMLVideoElement,
     width: number,
@@ -410,6 +597,7 @@
     hasPreview = true;
     scanError = "";
     scanResult = "";
+    scanFormat = "";
 
     // Wait a microtask if previewCanvas was just mounted
     await Promise.resolve();
@@ -423,44 +611,28 @@
 
     ctx.drawImage(source, 0, 0, width, height);
     const imageData = ctx.getImageData(0, 0, width, height);
-    const code = jsQR(imageData.data, width, height, { inversionAttempts: "attemptBoth" });
+    const decoded = decodeSyncFromImageData(imageData, width, height) ?? (await decodeWithNativeDetector(canvas));
 
-    if (code && code.data) {
-      drawBoundingBox(ctx, code.location);
-      recordScanSuccess(code.data, sourceLabel);
-      return;
-    }
-
-    // Fallback to native BarcodeDetector if available
-    if ("BarcodeDetector" in window) {
-      try {
-        const Detector = (
-          window as unknown as {
-            BarcodeDetector: new (opts: { formats: string[] }) => {
-              detect: (img: ImageBitmapSource) => Promise<{ rawValue: string }[]>;
-            };
-          }
-        ).BarcodeDetector;
-        const detector = new Detector({ formats: ["qr_code"] });
-        const detected = await detector.detect(canvas);
-        if (detected.length > 0 && detected[0].rawValue) {
-          recordScanSuccess(detected[0].rawValue, sourceLabel);
-          return;
-        }
-      } catch {
-        // Ignore BarcodeDetector errors and fall through
+    if (decoded) {
+      if (decoded.qrLocation) {
+        drawBoundingBox(ctx, decoded.qrLocation);
+      } else if (decoded.zxingPoints) {
+        drawZxingOverlay(ctx, decoded.zxingPoints);
       }
+      recordScanSuccess(decoded.text, sourceLabel, decoded.format);
+      return;
     }
 
     scanError = t("qr.noQrFound");
   }
 
-  function recordScanSuccess(data: string, sourceLabel: string) {
+  function recordScanSuccess(data: string, sourceLabel: string, format = "") {
     scanResult = data;
+    scanFormat = format;
     scanError = "";
     historyStore.recordDebounced("qr-code", {
-      summary: `${t("qr.tabScan")} (${sourceLabel}): ${data.slice(0, 40)}`,
-      inputPreview: sourceLabel,
+      summary: `${t("qr.tabScan")} (${format || sourceLabel}): ${data.slice(0, 40)}`,
+      inputPreview: format ? `${sourceLabel} · ${format}` : sourceLabel,
       outputPreview: data,
       params: { ...params.state, mode: "scan" },
     });
@@ -513,6 +685,7 @@
   async function startCamera() {
     scanError = "";
     scanResult = "";
+    scanFormat = "";
     hasPreview = false;
 
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -580,8 +753,8 @@
         if (ctx) {
           ctx.drawImage(videoEl, 0, 0, w, h);
           const imageData = ctx.getImageData(0, 0, w, h);
-          const code = jsQR(imageData.data, w, h, { inversionAttempts: "attemptBoth" });
-          if (code && code.data) {
+          const decoded = decodeSyncFromImageData(imageData, w, h);
+          if (decoded) {
             // Freeze frame onto preview canvas and stop camera
             hasPreview = true;
             Promise.resolve().then(() => {
@@ -591,12 +764,16 @@
                 const pCtx = previewCanvas.getContext("2d");
                 if (pCtx) {
                   pCtx.drawImage(offscreenCanvas!, 0, 0);
-                  drawBoundingBox(pCtx, code.location);
+                  if (decoded.qrLocation) {
+                    drawBoundingBox(pCtx, decoded.qrLocation);
+                  } else if (decoded.zxingPoints) {
+                    drawZxingOverlay(pCtx, decoded.zxingPoints);
+                  }
                 }
               }
             });
             stopCamera();
-            recordScanSuccess(code.data, "Camera");
+            recordScanSuccess(decoded.text, "Camera", decoded.format);
             return;
           }
         }
@@ -621,6 +798,7 @@
     hasPreview = true;
     scanError = "";
     scanResult = "";
+    scanFormat = "";
 
     await Promise.resolve();
     const canvas = previewCanvas;
@@ -632,10 +810,14 @@
     ctx.drawImage(offscreenCanvas, 0, 0);
 
     const imageData = ctx.getImageData(0, 0, w, h);
-    const code = jsQR(imageData.data, w, h, { inversionAttempts: "attemptBoth" });
-    if (code && code.data) {
-      drawBoundingBox(ctx, code.location);
-      recordScanSuccess(code.data, "Camera Photo");
+    const decoded = decodeSyncFromImageData(imageData, w, h) ?? (await decodeWithNativeDetector(canvas));
+    if (decoded) {
+      if (decoded.qrLocation) {
+        drawBoundingBox(ctx, decoded.qrLocation);
+      } else if (decoded.zxingPoints) {
+        drawZxingOverlay(ctx, decoded.zxingPoints);
+      }
+      recordScanSuccess(decoded.text, "Camera Photo", decoded.format);
     } else {
       scanError = t("qr.noQrFound");
     }
@@ -681,6 +863,32 @@
     </div>
 
     {#if params.state.mode === "generate"}
+      <div class="segmented" role="tablist" aria-label={t("qr.codeKindLabel")}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={params.state.codeKind === "qr"}
+          class:active={params.state.codeKind === "qr"}
+          onclick={() => {
+            genError = "";
+            params.state.codeKind = "qr";
+          }}
+        >
+          {t("qr.kindQr")}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={params.state.codeKind === "barcode"}
+          class:active={params.state.codeKind === "barcode"}
+          onclick={() => {
+            genError = "";
+            params.state.codeKind = "barcode";
+          }}
+        >
+          {t("qr.kindBarcode")}
+        </button>
+      </div>
       <div class="toolbar-spacer"></div>
       <button type="button" class="btn btn-sm" onclick={fillSampleForType}>
         {t("common.sample")}
@@ -700,6 +908,83 @@
         ondragover={(e) => e.preventDefault()}
         ondrop={handleGenDrop}
       >
+        {#if params.state.codeKind === "barcode"}
+          <div class="field-header">
+            <span class="field-label">{t("common.input")}</span>
+            <div class="action-row">
+              <CopyButton text={params.state.barcodeText} />
+            </div>
+          </div>
+
+          <div class="qr-form">
+            <label class="qr-field">
+              <span>{t("qr.barcodeFormat")}</span>
+              <select class="select" bind:value={params.state.barcodeFormat}>
+                {#each BARCODE_FORMATS as fmt}
+                  <option value={fmt.id}>{fmt.label}</option>
+                {/each}
+              </select>
+            </label>
+
+            <label class="qr-field">
+              <span>{t("qr.barcodeContent")}</span>
+              <input
+                class="input mono"
+                type="text"
+                placeholder={t("qr.barcodePlaceholder", { sample: activeBarcodeMeta.sample })}
+                bind:value={params.state.barcodeText}
+              />
+            </label>
+            <p class="barcode-hint">{t(activeBarcodeMeta.hintKey)}</p>
+          </div>
+
+          <div class="options-grid">
+            <label class="opt-item">
+              <span>{t("qr.barcodeBarWidth")} ({params.state.barcodeWidth}px)</span>
+              <input type="range" min="1" max="4" step="0.5" bind:value={params.state.barcodeWidth} />
+            </label>
+
+            <label class="opt-item">
+              <span>{t("qr.barcodeHeight")} ({params.state.barcodeHeight}px)</span>
+              <input type="range" min="40" max="200" step="10" bind:value={params.state.barcodeHeight} />
+            </label>
+
+            <label class="opt-item">
+              <span>{t("qr.margin")} ({params.state.barcodeMargin}px)</span>
+              <input type="range" min="0" max="30" step="2" bind:value={params.state.barcodeMargin} />
+            </label>
+
+            <label class="opt-item">
+              <span>{t("qr.barcodeFontSize")} ({params.state.barcodeFontSize}px)</span>
+              <input
+                type="range"
+                min="10"
+                max="28"
+                step="1"
+                disabled={!params.state.barcodeDisplayValue}
+                bind:value={params.state.barcodeFontSize}
+              />
+            </label>
+
+            <div class="opt-colors">
+              <label class="qr-checkbox">
+                <input type="checkbox" bind:checked={params.state.barcodeDisplayValue} />
+                <span>{t("qr.barcodeShowText")}</span>
+              </label>
+              <label class="color-pick">
+                <span>{t("qr.fgColor")}</span>
+                <input type="color" bind:value={params.state.fg} />
+              </label>
+              <label class="color-pick">
+                <span>{t("qr.bgColor")}</span>
+                <input type="color" bind:value={params.state.bg} />
+              </label>
+              <button type="button" class="btn btn-sm btn-ghost" onclick={resetColors}>
+                {t("common.reset")}
+              </button>
+            </div>
+          </div>
+        {:else}
         <div class="field-header">
           <span class="field-label">{selectedFile ? t("qr.fileInput") : t("common.input")}</span>
           <div class="action-row">
@@ -968,6 +1253,7 @@
             </button>
           </div>
         </div>
+        {/if}
       </div>
 
       <div class="field-group">
@@ -990,12 +1276,12 @@
         </div>
 
         <div class="qr-preview-box">
-          {#if qrPayload}
+          {#if hasPreviewTarget}
             <canvas bind:this={qrCanvas} class="qr-canvas"></canvas>
           {:else}
             <div class="empty-hint">
               <Icon name="qr-code" size={44} />
-              <p>{t("qr.emptyHint")}</p>
+              <p>{params.state.codeKind === "barcode" ? t("qr.barcodeEmptyHint") : t("qr.emptyHint")}</p>
             </div>
           {/if}
         </div>
@@ -1068,6 +1354,9 @@
         <div class="field-header">
           <div class="result-title-row">
             <span class="field-label">{t("qr.scanResult")}</span>
+            {#if scanFormat}
+              <span class="badge">{scanFormat}</span>
+            {/if}
             {#if parsedScan}
               <span class="badge">{t(parsedScan.typeLabelKey)}</span>
             {/if}
@@ -1488,5 +1777,12 @@
     font-size: 11px;
     font-weight: 600;
     color: var(--text-muted);
+  }
+
+  .barcode-hint {
+    margin: 0;
+    font-size: 12px;
+    color: var(--text-muted);
+    line-height: 1.4;
   }
 </style>
