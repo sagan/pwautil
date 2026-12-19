@@ -1,10 +1,19 @@
 <script lang="ts">
+  import { onDestroy, onMount, untrack } from "svelte";
   import CopyButton from "../../lib/components/CopyButton.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import AutocompleteInput from "./AutocompleteInput.svelte";
   import { COMMON_HEADER_NAMES, getHeaderValueSuggestions } from "./header-suggestions";
-  import { createToolParams } from "../../lib/router/router.svelte";
-  import { historyStore } from "../../lib/storage/history.svelte";
+  import { router } from "../../lib/router/router.svelte";
+  import {
+    generateDocId,
+    getDocument,
+    getLastOpenedDocId,
+    getLatestDocument,
+    saveDocument,
+    setLastOpenedDocId,
+  } from "../../lib/storage/documents";
+  import { historyStore, type HistoryEntry } from "../../lib/storage/history.svelte";
   import { t } from "../../lib/i18n/i18n.svelte";
   import {
     buildFinalUrl,
@@ -41,45 +50,55 @@
     { label: "User-Agent", key: "User-Agent", value: "pwautil-http-builder/1.0" },
   ];
 
-  const params = createToolParams({
-    format: "curl" as string,
-    spec: "",
-  });
-
-  function loadInitialSpec(): HttpRequestSpec {
-    if (params.state.spec) {
-      try {
-        const parsed = JSON.parse(params.state.spec) as Partial<HttpRequestSpec>;
-        const def = createDefaultSpec();
-        return {
-          ...def,
-          ...parsed,
-          auth: { ...def.auth, ...(parsed.auth || {}) },
-          options: { ...def.options, ...(parsed.options || {}) },
-          queryParams: Array.isArray(parsed.queryParams) ? parsed.queryParams : def.queryParams,
-          headers: Array.isArray(parsed.headers) ? parsed.headers : def.headers,
-          cookies: Array.isArray(parsed.cookies) ? parsed.cookies : def.cookies,
-          formParams: Array.isArray(parsed.formParams) ? parsed.formParams : def.formParams,
-          multipartParams: Array.isArray(parsed.multipartParams) ? parsed.multipartParams : def.multipartParams,
-        };
-      } catch {
-        // fallback to default
-      }
-    }
-    return createDefaultSpec();
+  interface HttpBuilderDocPayload {
+    format: OutputFormat;
+    spec: HttpRequestSpec;
   }
 
-  let spec = $state<HttpRequestSpec>(loadInitialSpec());
+  function normalizeFormat(raw: unknown): OutputFormat {
+    return raw === "powershell" || raw === "fetch" ? raw : "curl";
+  }
+
+  function normalizeSpec(parsed: Partial<HttpRequestSpec> | null | undefined): HttpRequestSpec {
+    const def = createDefaultSpec();
+    if (!parsed || typeof parsed !== "object") return def;
+    return {
+      ...def,
+      ...parsed,
+      auth: { ...def.auth, ...(parsed.auth || {}) },
+      options: { ...def.options, ...(parsed.options || {}) },
+      queryParams: Array.isArray(parsed.queryParams) ? parsed.queryParams : def.queryParams,
+      headers: Array.isArray(parsed.headers) ? parsed.headers : def.headers,
+      cookies: Array.isArray(parsed.cookies) ? parsed.cookies : def.cookies,
+      formParams: Array.isArray(parsed.formParams) ? parsed.formParams : def.formParams,
+      multipartParams: Array.isArray(parsed.multipartParams) ? parsed.multipartParams : def.multipartParams,
+    };
+  }
+
+  function parseSpecJson(raw: string): HttpRequestSpec | null {
+    if (!raw) return null;
+    try {
+      return normalizeSpec(JSON.parse(raw) as Partial<HttpRequestSpec>);
+    } catch {
+      return null;
+    }
+  }
+
+  function buildSnapshot(s: HttpRequestSpec, fmt: OutputFormat): string {
+    return `${fmt}|${JSON.stringify(s)}`;
+  }
+
+  const initialSpec = createDefaultSpec();
+  const initialFormat: OutputFormat = "curl";
+
+  let spec = $state<HttpRequestSpec>(initialSpec);
+  let outputFormat = $state<OutputFormat>(initialFormat);
+  let activeDocId = $state<string | null>(null);
+  let docCreatedAt = Date.now();
   let activeTab = $state<EditorTab>("params");
   let showImport = $state(false);
   let curlImportText = $state("");
   let importError = $state("");
-
-  let outputFormat = $derived<OutputFormat>(
-    params.state.format === "powershell" || params.state.format === "fetch"
-      ? params.state.format
-      : "curl",
-  );
 
   let finalUrl = $derived(buildFinalUrl(spec));
   let hasInlineQuery = $derived(spec.url.includes("?"));
@@ -105,21 +124,262 @@
     }
   });
 
-  // Sync spec -> URL params & history
-  $effect(() => {
-    const serialized = JSON.stringify(spec);
-    params.state.spec = serialized;
-    params.syncToUrl();
+  interface PendingSavePayload {
+    id: string;
+    createdAt: number;
+    format: OutputFormat;
+    spec: HttpRequestSpec;
+    summary: string;
+    inputPreview: string;
+    outputPreview: string;
+  }
 
-    if (finalUrl && generatedCode) {
-      historyStore.recordDebounced("http-builder", {
-        summary: `${spec.method} ${finalUrl}`,
-        inputPreview: `${spec.method} ${spec.url}`,
-        outputPreview: generatedCode,
-        params: { format: outputFormat, spec: serialized },
+  let isDestroyed = false;
+  let isInitialized = false;
+  let hasUserEdited = false;
+  let lastSavedSnapshot = buildSnapshot(initialSpec, initialFormat);
+  let saveTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingSave: PendingSavePayload | null = null;
+  let savingDocId: string | null = null;
+
+  async function persistRecord(payload: PendingSavePayload) {
+    const now = Date.now();
+    const docPayload: HttpBuilderDocPayload = {
+      format: payload.format,
+      spec: payload.spec,
+    };
+    const size = new TextEncoder().encode(JSON.stringify(docPayload)).byteLength;
+
+    savingDocId = payload.id;
+    try {
+      await saveDocument<HttpBuilderDocPayload>({
+        id: payload.id,
+        toolId: "http-builder",
+        fileName: payload.summary,
+        createdAt: payload.createdAt,
+        updatedAt: now,
+        size,
+        payload: docPayload,
       });
+
+      await historyStore.upsert({
+        id: payload.id,
+        toolId: "http-builder",
+        timestamp: now,
+        summary: payload.summary,
+        inputPreview: payload.inputPreview,
+        outputPreview: payload.outputPreview,
+        params: { docId: payload.id },
+      });
+
+      setLastOpenedDocId("http-builder", payload.id);
+    } finally {
+      if (savingDocId === payload.id) {
+        savingDocId = null;
+      }
+    }
+  }
+
+  function flushHistorySave() {
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    if (pendingSave) {
+      const payload = pendingSave;
+      pendingSave = null;
+      void persistRecord(payload);
+    }
+  }
+
+  function scheduleHistorySave(payload: PendingSavePayload, delayMs = 450) {
+    pendingSave = payload;
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      const toSave = pendingSave;
+      pendingSave = null;
+      if (toSave) {
+        void persistRecord(toSave);
+      }
+    }, delayMs);
+  }
+
+  function applyLoadedState(
+    id: string | null,
+    nextSpec: HttpRequestSpec,
+    nextFormat: OutputFormat,
+    createdAt?: number,
+  ) {
+    activeDocId = id;
+    docCreatedAt = createdAt ?? Date.now();
+    spec = nextSpec;
+    outputFormat = nextFormat;
+    lastSavedSnapshot = buildSnapshot(nextSpec, nextFormat);
+    if (id) {
+      setLastOpenedDocId("http-builder", id);
+      router.replaceQuery({ docId: id });
+    } else {
+      router.replaceQuery({});
+    }
+  }
+
+  function applyLegacyHistoryEntry(entry: HistoryEntry) {
+    const rawSpec = typeof entry.params.spec === "string" ? entry.params.spec : "";
+    const parsed = parseSpecJson(rawSpec) ?? createDefaultSpec();
+    const fmt = normalizeFormat(entry.params.format);
+    applyLoadedState(entry.id, parsed, fmt, entry.timestamp);
+  }
+
+  async function initDocument() {
+    const sp = router.getQueryParams();
+    const queryDocId = sp.get("docId")?.trim() || sp.get("id")?.trim() || "";
+    const legacySpecRaw = sp.get("spec") || "";
+    const legacyParsedSpec = parseSpecJson(legacySpecRaw);
+    const legacyFormat = normalizeFormat(sp.get("format"));
+
+    try {
+      if (queryDocId) {
+        const stored = await getDocument<HttpBuilderDocPayload>(queryDocId);
+        if (isDestroyed || hasUserEdited) return;
+
+        if (stored && stored.toolId === "http-builder" && stored.payload) {
+          applyLoadedState(
+            stored.id,
+            normalizeSpec(stored.payload.spec),
+            normalizeFormat(stored.payload.format),
+            stored.createdAt,
+          );
+          return;
+        }
+
+        if (legacyParsedSpec) {
+          applyLoadedState(queryDocId, legacyParsedSpec, legacyFormat);
+          return;
+        }
+
+        const existingHistory = historyStore.forTool("http-builder").find((e) => e.id === queryDocId);
+        if (existingHistory && typeof existingHistory.params.spec === "string") {
+          applyLegacyHistoryEntry(existingHistory);
+          return;
+        }
+
+        router.replaceQuery({});
+        return;
+      }
+
+      if (legacyParsedSpec) {
+        const matched = historyStore.forTool("http-builder").find(
+          (e) =>
+            typeof e.params.spec === "string" &&
+            e.params.spec === legacySpecRaw &&
+            normalizeFormat(e.params.format) === legacyFormat,
+        );
+        applyLoadedState(matched ? matched.id : null, legacyParsedSpec, legacyFormat, matched?.timestamp);
+        return;
+      }
+
+      // Fresh navigation without query params: resume last opened or latest document if one exists
+      const lastId = getLastOpenedDocId("http-builder");
+      let stored = lastId ? await getDocument<HttpBuilderDocPayload>(lastId) : null;
+      if (!stored) {
+        stored = await getLatestDocument<HttpBuilderDocPayload>("http-builder");
+      }
+      if (isDestroyed || hasUserEdited) return;
+
+      if (stored && stored.toolId === "http-builder" && stored.payload) {
+        applyLoadedState(
+          stored.id,
+          normalizeSpec(stored.payload.spec),
+          normalizeFormat(stored.payload.format),
+          stored.createdAt,
+        );
+        return;
+      }
+
+      // Fallback to latest legacy history entry (created before document storage migration)
+      const latestLegacy = historyStore.latestForTool("http-builder");
+      if (latestLegacy && typeof latestLegacy.params.spec === "string") {
+        applyLegacyHistoryEntry(latestLegacy);
+      }
+    } finally {
+      isInitialized = true;
+    }
+  }
+
+  onMount(() => {
+    void initDocument();
+  });
+
+  // If historyStore loads after mount and we still haven't loaded a doc, check for legacy latest entry
+  let checkedLegacyAfterHistoryLoad = false;
+  $effect(() => {
+    if (checkedLegacyAfterHistoryLoad || !historyStore.loaded) return;
+    checkedLegacyAfterHistoryLoad = true;
+    if (!isInitialized || hasUserEdited || activeDocId) return;
+
+    const latestLegacy = historyStore.latestForTool("http-builder");
+    if (latestLegacy && typeof latestLegacy.params.spec === "string") {
+      applyLegacyHistoryEntry(latestLegacy);
     }
   });
+
+  // If the active history record is deleted externally (e.g. from HistoryDrawer), detach from it
+  $effect(() => {
+    if (!isInitialized || !historyStore.loaded || !activeDocId) return;
+    const stillExists = historyStore.entries.some((e) => e.id === activeDocId);
+    if (!stillExists && pendingSave === null && savingDocId !== activeDocId) {
+      activeDocId = null;
+      router.replaceQuery({});
+    }
+  });
+
+  // Persist edits to the active document & history entry (creating one automatically on first-time edit)
+  $effect(() => {
+    const serialized = JSON.stringify(spec);
+    const fmt = outputFormat;
+    const snapshot = `${fmt}|${serialized}`;
+
+    if (snapshot === lastSavedSnapshot) return;
+
+    hasUserEdited = true;
+    lastSavedSnapshot = snapshot;
+
+    if (!finalUrl || !generatedCode) return;
+
+    let recordId = untrack(() => activeDocId);
+    if (!recordId) {
+      recordId = generateDocId("http-builder");
+      docCreatedAt = Date.now();
+      activeDocId = recordId;
+      router.replaceQuery({ docId: recordId });
+    }
+
+    scheduleHistorySave({
+      id: recordId,
+      createdAt: docCreatedAt,
+      format: fmt,
+      spec: JSON.parse(serialized) as HttpRequestSpec,
+      summary: `${spec.method} ${finalUrl}`,
+      inputPreview: `${spec.method} ${spec.url}`,
+      outputPreview: generatedCode,
+    });
+  });
+
+  if (typeof window !== "undefined") {
+    const handleBeforeUnload = () => flushHistorySave();
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    onDestroy(() => {
+      isDestroyed = true;
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+      flushHistorySave();
+    });
+  } else {
+    onDestroy(() => {
+      isDestroyed = true;
+      flushHistorySave();
+    });
+  }
 
   function addItem(list: KeyValueItem[], fieldType?: "text" | "file") {
     list.push(createEmptyItem(fieldType));
@@ -227,9 +487,41 @@
     curlImportText = "";
   }
 
+  function createNewRequest() {
+    flushHistorySave();
+
+    const nextSpec = createDefaultSpec();
+    const nextFormat: OutputFormat = "curl";
+    const nextId = generateDocId("http-builder");
+    const now = Date.now();
+    const nextFinalUrl = buildFinalUrl(nextSpec);
+    const nextGeneratedCode = generateOutput(nextSpec, nextFormat);
+
+    activeDocId = nextId;
+    docCreatedAt = now;
+    spec = nextSpec;
+    outputFormat = nextFormat;
+    activeTab = "params";
+    showImport = false;
+    importError = "";
+    hasUserEdited = true;
+    lastSavedSnapshot = buildSnapshot(nextSpec, nextFormat);
+    router.replaceQuery({ docId: nextId });
+
+    void persistRecord({
+      id: nextId,
+      createdAt: now,
+      format: nextFormat,
+      spec: JSON.parse(JSON.stringify(nextSpec)) as HttpRequestSpec,
+      summary: `${nextSpec.method} ${nextFinalUrl}`,
+      inputPreview: `${nextSpec.method} ${nextSpec.url}`,
+      outputPreview: nextGeneratedCode,
+    });
+  }
+
   function resetAll() {
     spec = createDefaultSpec();
-    params.state.format = "curl";
+    outputFormat = "curl";
     showImport = false;
     importError = "";
   }
@@ -246,6 +538,10 @@
 
       <div class="toolbar-spacer"></div>
 
+      <button type="button" class="btn btn-sm btn-primary" onclick={createNewRequest}>
+        <Icon name="plus" size={14} />
+        {t("http.newRequest")}
+      </button>
       <button type="button" class="btn btn-sm" onclick={() => loadSample("get")}>
         {t("http.sampleGet")}
       </button>
@@ -705,7 +1001,7 @@
           role="tab"
           aria-selected={outputFormat === "curl"}
           class:active={outputFormat === "curl"}
-          onclick={() => (params.state.format = "curl")}
+          onclick={() => (outputFormat = "curl")}
         >
           cURL
         </button>
@@ -714,7 +1010,7 @@
           role="tab"
           aria-selected={outputFormat === "powershell"}
           class:active={outputFormat === "powershell"}
-          onclick={() => (params.state.format = "powershell")}
+          onclick={() => (outputFormat = "powershell")}
         >
           PowerShell
         </button>
@@ -723,7 +1019,7 @@
           role="tab"
           aria-selected={outputFormat === "fetch"}
           class:active={outputFormat === "fetch"}
-          onclick={() => (params.state.format = "fetch")}
+          onclick={() => (outputFormat = "fetch")}
         >
           fetch
         </button>
