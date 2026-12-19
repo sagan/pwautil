@@ -141,6 +141,7 @@
   let snapshotsModalOpen = $state(false);
   let isFullscreen = $state(false);
   let controlsVisible = $state(true);
+  let revealOnlyOnClick = false;
   let isDragging = $state(false);
   let flashActive = $state(false);
   let capturingSnapshot = $state(false);
@@ -1849,9 +1850,20 @@
     <div
       bind:this={stageEl}
       class="player-stage"
+      class:is-empty={!activeItem}
+      class:is-audio={Boolean(activeItem && isAudioOnlyActive)}
       class:dragging={isDragging}
       class:hide-cursor={!controlsVisible && isPlaying && activeItem && !isAudioOnlyActive}
       onmousemove={bumpControlsActivity}
+      onpointerdown={(e) => {
+        if (e.pointerType === "touch" && !controlsVisible && activeItem && !isAudioOnlyActive) {
+          revealOnlyOnClick = true;
+          bumpControlsActivity();
+        } else {
+          revealOnlyOnClick = false;
+          bumpControlsActivity();
+        }
+      }}
       ondragover={(e) => {
         e.preventDefault();
         isDragging = true;
@@ -1867,6 +1879,8 @@
         onclick={() => {
           if (activePopover !== "none") {
             activePopover = "none";
+          } else if (revealOnlyOnClick) {
+            revealOnlyOnClick = false;
           } else if (activeItem) {
             void togglePlayPause();
           }
@@ -2002,7 +2016,7 @@
             {#if nativeWidth > 0 && nativeHeight > 0}
               <span class="mode-chip">{nativeWidth}×{nativeHeight}</span>
             {/if}
-            <span class="mode-chip">{isMseMode ? "MSE" : settings.enableWebCodecs ? "WebCodecs/WASM" : "WASM"}</span>
+            <span class="mode-chip mode-chip-engine">{isMseMode ? "MSE" : settings.enableWebCodecs ? "WebCodecs/WASM" : "WASM"}</span>
           </div>
         </div>
       {/if}
@@ -2126,7 +2140,7 @@
               {#if !isAudioOnlyActive && !isMseMode}
                 <button
                   type="button"
-                  class="ctrl-btn ctrl-text-btn"
+                  class="ctrl-btn ctrl-text-btn ctrl-desktop-only"
                   onclick={() => void stepNextFrame()}
                   title={`${t("mp.nextFrame")} (.)`}
                 >
@@ -2577,9 +2591,12 @@
     gap: 12px;
     height: calc(100vh - var(--header-height) - 36px);
     min-height: 520px;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .mp-toolbar {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -2654,26 +2671,6 @@
 
   .mp-workspace.playlist-closed {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  @media (max-width: 960px) {
-    .mp-root {
-      height: auto;
-      min-height: 0;
-    }
-
-    .mp-workspace {
-      grid-template-columns: 1fr;
-    }
-
-    .player-stage {
-      min-height: 360px;
-      aspect-ratio: 16 / 9;
-    }
-
-    .playlist-sidebar {
-      max-height: 340px;
-    }
   }
 
   .player-stage {
@@ -3623,5 +3620,310 @@
 
   .pl-remove-btn:hover {
     color: var(--danger);
+  }
+
+  /* Responsive & Mobile UI */
+  @media (hover: none) {
+    .pl-remove-btn {
+      opacity: 0.72;
+    }
+  }
+
+  @media (max-width: 960px) {
+    .mp-root {
+      height: auto;
+      min-height: 0;
+    }
+
+    .mp-workspace {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .player-stage {
+      width: 100%;
+      min-width: 0;
+      min-height: 200px;
+      aspect-ratio: 16 / 9;
+    }
+
+    .player-stage.is-empty {
+      aspect-ratio: auto;
+      min-height: 0;
+      height: auto;
+    }
+
+    .player-stage.is-audio {
+      aspect-ratio: auto;
+      min-height: 280px;
+    }
+
+    .stage-empty {
+      height: auto;
+      overflow-y: visible;
+    }
+
+    .playlist-sidebar {
+      max-height: 360px;
+    }
+
+    .pl-remove-btn {
+      opacity: 0.72;
+    }
+  }
+
+  @media (max-width: 640px) {
+    .mp-root {
+      gap: 10px;
+    }
+
+    .mp-toolbar {
+      padding: 8px 10px;
+      gap: 6px;
+    }
+
+    .mp-toolbar-left,
+    .mp-toolbar-right {
+      gap: 6px;
+    }
+
+    .mp-toolbar .popover-anchor {
+      position: static;
+    }
+
+    .mp-popover.url-popover {
+      left: 8px;
+      right: 8px;
+      top: calc(100% + 6px);
+      min-width: 0;
+      width: auto;
+    }
+
+    .permission-banner {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+      padding: 10px 12px;
+    }
+
+    .permission-actions {
+      justify-content: flex-end;
+    }
+
+    .player-stage {
+      border-radius: var(--radius-md);
+    }
+
+    .player-stage.is-audio {
+      min-height: 250px;
+    }
+
+    .audio-stage-overlay {
+      padding: 18px 14px 76px;
+      gap: 10px;
+    }
+
+    .audio-disc {
+      width: 80px;
+      height: 80px;
+    }
+
+    .audio-title {
+      font-size: 14px;
+      max-width: 94%;
+    }
+
+    .stage-empty {
+      padding: 20px 14px;
+      gap: 16px;
+    }
+
+    .empty-hero {
+      width: 100%;
+      gap: 8px;
+    }
+
+    .empty-icon {
+      width: 54px;
+      height: 54px;
+      border-radius: 14px;
+    }
+
+    .empty-hero h2 {
+      font-size: 16px;
+    }
+
+    .empty-hero p {
+      font-size: 12.5px;
+    }
+
+    .empty-cta {
+      width: 100%;
+    }
+
+    .empty-cta .btn {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .format-badges {
+      gap: 4px;
+    }
+
+    .format-badges span {
+      font-size: 10.5px;
+      padding: 2px 6px;
+    }
+
+    .recent-box {
+      width: 100%;
+      padding: 10px;
+    }
+
+    .recent-open-btn {
+      padding: 8px 6px;
+    }
+
+    .recent-sub {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .recent-del-btn {
+      padding: 8px;
+    }
+
+    .stage-top-bar {
+      padding: 8px 10px 14px;
+      gap: 6px;
+    }
+
+    .stage-file-title {
+      font-size: 12px;
+      gap: 6px;
+    }
+
+    .mode-chip-engine {
+      display: none;
+    }
+
+    .stage-osd {
+      top: 38px;
+      left: 10px;
+      font-size: 12px;
+      padding: 4px 10px;
+    }
+
+    .stats-hud {
+      top: 38px;
+      left: 8px;
+      right: 8px;
+      width: auto;
+      max-height: calc(100% - 92px);
+      overflow-y: auto;
+      font-size: 11px;
+      padding: 8px 10px;
+    }
+
+    .control-bar {
+      padding: 16px 8px 8px;
+      gap: 4px;
+    }
+
+    .seek-bar-wrap {
+      padding: 9px 0;
+    }
+
+    .seek-thumb {
+      width: 14px;
+      height: 14px;
+      transform: translate(-50%, -50%) scale(1);
+    }
+
+    .controls-row {
+      gap: 4px;
+      flex-wrap: nowrap;
+    }
+
+    .ctrl-group {
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .ctrl-btn {
+      padding: 6px;
+      min-width: 30px;
+      min-height: 30px;
+    }
+
+    .volume-slider,
+    .vol-pct {
+      display: none;
+    }
+
+    .time-display {
+      font-size: 11px;
+      margin-left: 2px;
+    }
+
+    .ctrl-popover {
+      position: fixed;
+      left: 12px;
+      right: 12px;
+      bottom: 12px;
+      top: auto;
+      min-width: 0;
+      max-width: none;
+      max-height: 68vh;
+      overflow-y: auto;
+      z-index: 120;
+      padding: 10px;
+      border-radius: 12px;
+    }
+
+    .pop-item {
+      padding: 9px 10px;
+      font-size: 13px;
+    }
+
+    .delay-btns button,
+    .more-btn-row button {
+      padding: 7px 6px;
+      font-size: 12px;
+    }
+
+    .pop-toggle {
+      padding: 7px 6px;
+      font-size: 13px;
+    }
+
+    .playlist-sidebar {
+      padding: 10px;
+      gap: 8px;
+    }
+
+    .pl-empty {
+      padding: 20px 12px;
+    }
+
+    .pl-item-btn {
+      padding: 9px 8px;
+    }
+  }
+
+  @media (max-width: 480px) {
+    .ctrl-desktop-only {
+      display: none;
+    }
+
+    .ctrl-btn {
+      padding: 5px;
+      min-width: 28px;
+      min-height: 28px;
+    }
+
+    .ctrl-text-btn {
+      font-size: 11px;
+    }
   }
 </style>

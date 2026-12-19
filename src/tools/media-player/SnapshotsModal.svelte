@@ -462,4 +462,46 @@
     border-radius: 6px;
     box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
   }
+
+  @media (max-width: 640px) {
+    .modal-backdrop {
+      padding: 10px;
+    }
+
+    .modal-card {
+      max-height: 92vh;
+      border-radius: var(--radius-md);
+    }
+
+    .modal-header {
+      padding: 12px 14px;
+      gap: 8px;
+    }
+
+    .modal-actions {
+      flex-wrap: wrap;
+    }
+
+    .modal-body {
+      padding: 12px;
+    }
+
+    .snap-grid {
+      grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+      gap: 10px;
+    }
+
+    .lightbox-backdrop {
+      padding: 10px;
+    }
+
+    .lightbox-bar {
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .lightbox-name {
+      max-width: 100%;
+    }
+  }
 </style>

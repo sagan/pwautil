@@ -1227,6 +1227,7 @@
 
   /* Toolbar */
   .rte-toolbar {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1526,6 +1527,18 @@
   }
 
   @media (max-width: 640px) {
+    .menu-wrap {
+      position: static;
+    }
+
+    .dropdown-menu,
+    .dropdown-menu-right {
+      top: calc(100% + 4px);
+      left: 10px;
+      right: 10px;
+      min-width: 0;
+    }
+
     .shortcut-hint {
       display: none;
     }
