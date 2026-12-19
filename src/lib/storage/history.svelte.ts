@@ -18,6 +18,10 @@ import {
   clearAllRecordingRecords,
   deleteRecordingRecord,
 } from "../../tools/audio-recorder/recorder-storage";
+import {
+  clearAllMediaSessions,
+  deleteMediaSession,
+} from "../../tools/media-player/player-storage";
 
 export interface HistoryEntry {
   id: string;
@@ -314,6 +318,8 @@ class HistoryStore {
       void deletePresentationRecord(id);
     } else if (existing?.toolId === "audio-recorder") {
       void deleteRecordingRecord(id);
+    } else if (existing?.toolId === "media-player") {
+      void deleteMediaSession(id);
     }
 
     if (this.useFallback || !this.db) {
@@ -341,6 +347,8 @@ class HistoryStore {
         void clearAllPresentationRecords();
       } else if (toolId === "audio-recorder") {
         void clearAllRecordingRecords();
+      } else if (toolId === "media-player") {
+        void clearAllMediaSessions();
       }
       if (this.useFallback || !this.db) {
         this.persistFallback();
@@ -359,6 +367,7 @@ class HistoryStore {
       void clearAllBookRecords();
       void clearAllPresentationRecords();
       void clearAllRecordingRecords();
+      void clearAllMediaSessions();
       for (const docToolId of DOCUMENT_TOOL_IDS) {
         setLastOpenedDocId(docToolId, null);
       }

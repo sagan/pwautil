@@ -452,6 +452,86 @@ function serveAndCopySvgEdit(): Plugin {
   };
 }
 
+/**
+ * Serve `@libmedia/avplayer`'s pre-built self-contained ESM bundle + webpack chunks
+ * at `/assets/avplayer/<version>/` in dev mode and externalize + copy it on build.
+ * Also enables `preserveDrawingBuffer: true` on WebGL contexts inside `avplayer.js`
+ * so original-resolution snapshots via `canvas.toDataURL()` / `toBlob()` never capture
+ * a cleared WebGL backbuffer.
+ */
+function serveAndExternalizeAvPlayer(): Plugin {
+  const version = readPkgVersion("@libmedia/avplayer");
+  const relDir = `assets/avplayer/${version}`;
+  const urlPrefix = `/${relDir}/`;
+  const publicUrl = `${urlPrefix}avplayer.js`;
+  const srcDist = path.resolve("node_modules/@libmedia/avplayer/dist/esm");
+  let outDir = "dist";
+
+  function patchAvPlayerMain(code: string): string {
+    return code.replaceAll(
+      "preserveDrawingBuffer:this.options.preserveDrawingBuffer",
+      "preserveDrawingBuffer:!0",
+    );
+  }
+
+  return {
+    name: "serve-and-externalize-avplayer",
+    enforce: "pre",
+    configResolved(config) {
+      outDir = config.build.outDir;
+    },
+    resolveId(id) {
+      if (id === "@libmedia/avplayer") {
+        return { id: publicUrl, external: true };
+      }
+      return null;
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const rawUrl = req.url || "";
+        const pathname = rawUrl.split("?")[0];
+        if (!pathname.startsWith(urlPrefix)) {
+          next();
+          return;
+        }
+        const relPath = decodeURIComponent(pathname.slice(urlPrefix.length));
+        const filePath = path.resolve(srcDist, relPath);
+        if (!filePath.startsWith(srcDist + path.sep) && filePath !== srcDist) {
+          res.statusCode = 403;
+          res.end("Forbidden");
+          return;
+        }
+        if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+          next();
+          return;
+        }
+        res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+        if (relPath === "avplayer.js") {
+          const raw = fs.readFileSync(filePath, "utf8");
+          res.end(patchAvPlayerMain(raw));
+        } else {
+          fs.createReadStream(filePath).pipe(res);
+        }
+      });
+    },
+    writeBundle() {
+      const targetDir = path.resolve(outDir, relDir);
+      fs.mkdirSync(targetDir, { recursive: true });
+      for (const entry of fs.readdirSync(srcDist, { withFileTypes: true })) {
+        if (!entry.isFile() || entry.name.endsWith(".map")) continue;
+        const srcFile = path.join(srcDist, entry.name);
+        const destFile = path.join(targetDir, entry.name);
+        if (entry.name === "avplayer.js") {
+          const raw = fs.readFileSync(srcFile, "utf8");
+          fs.writeFileSync(destFile, patchAvPlayerMain(raw));
+        } else {
+          fs.copyFileSync(srcFile, destFile);
+        }
+      }
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
     externalizeDocxEngine(),
@@ -459,6 +539,7 @@ export default defineConfig({
     externalizePrebuiltVendors(),
     externalizeOrtWasmAsset(),
     serveAndCopySvgEdit(),
+    serveAndExternalizeAvPlayer(),
     runtimeAssetsManifest(),
     svelte(),
     VitePWA({
@@ -485,7 +566,7 @@ export default defineConfig({
       workbox: {
         // Precache ALL generated JS chunks (including lazy-loaded tools), CSS, HTML, and static assets
         globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2,json}"],
-        globIgnores: ["**/docx-engine/**", "**/mermaid/**"],
+        globIgnores: ["**/docx-engine/**", "**/mermaid/**", "**/avplayer/**"],
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         cleanupOutdatedCaches: true,
         clientsClaim: true,
@@ -516,12 +597,23 @@ export default defineConfig({
             },
           },
           {
+            urlPattern: /\/assets\/avplayer\/.*\.js$/i,
+            handler: "CacheFirst",
+            options: {
+              cacheName: "avplayer-engine",
+              expiration: {
+                maxEntries: 64,
+                maxAgeSeconds: 60 * 60 * 24 * 90,
+              },
+            },
+          },
+          {
             urlPattern: /\.wasm$/i,
             handler: "CacheFirst",
             options: {
               cacheName: "wasm-codecs",
               expiration: {
-                maxEntries: 32,
+                maxEntries: 64,
                 maxAgeSeconds: 60 * 60 * 24 * 90,
               },
             },
@@ -562,6 +654,7 @@ export default defineConfig({
       "onnxruntime-web",
       "ppu-paddle-ocr",
       "@sqlite.org/sqlite-wasm",
+      "@libmedia/avplayer",
     ],
   },
   build: {

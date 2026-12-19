@@ -28,6 +28,7 @@
     "@jimp/wasm-jxl": "^2.3.0",
     "@jimp/wasm-svg": "^2.3.0",
     "@jimp/wasm-webp": "^2.3.0",
+    "@libmedia/avplayer": "^1.4.0",
     "@meshesha/pptxjs": "^2.0.0",
     "@sqlite.org/sqlite-wasm": "^3.55.0-build1",
     "@types/markdown-it": "^14.2.0",
