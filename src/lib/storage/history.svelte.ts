@@ -22,6 +22,10 @@ import {
   clearAllMediaSessions,
   deleteMediaSession,
 } from "../../tools/media-player/player-storage";
+import {
+  clearAllViewerSessions,
+  deleteViewerSession,
+} from "../../tools/image-viewer/viewer-storage";
 
 export interface HistoryEntry {
   id: string;
@@ -320,6 +324,8 @@ class HistoryStore {
       void deleteRecordingRecord(id);
     } else if (existing?.toolId === "media-player") {
       void deleteMediaSession(id);
+    } else if (existing?.toolId === "image-viewer") {
+      void deleteViewerSession(id);
     }
 
     if (this.useFallback || !this.db) {
@@ -349,6 +355,8 @@ class HistoryStore {
         void clearAllRecordingRecords();
       } else if (toolId === "media-player") {
         void clearAllMediaSessions();
+      } else if (toolId === "image-viewer") {
+        void clearAllViewerSessions();
       }
       if (this.useFallback || !this.db) {
         this.persistFallback();
@@ -368,6 +376,7 @@ class HistoryStore {
       void clearAllPresentationRecords();
       void clearAllRecordingRecords();
       void clearAllMediaSessions();
+      void clearAllViewerSessions();
       for (const docToolId of DOCUMENT_TOOL_IDS) {
         setLastOpenedDocId(docToolId, null);
       }
