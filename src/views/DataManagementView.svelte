@@ -6,6 +6,7 @@
   import { getToolById } from "../lib/tools/registry";
   import { formatByteSize } from "../lib/storage/documents";
   import { OCR_LANGUAGES } from "../tools/ocr/ocr-languages";
+  import { WHISPER_MODELS } from "../tools/speech-to-text/models";
   import {
     clearAllCachesAndReload,
     deleteRuntimeResource,
@@ -17,7 +18,7 @@
     type RuntimeResourceStatus,
   } from "../lib/storage/runtime-resources";
 
-  const TOOL_ORDER = ["media-tools", "document-converter", "ocr", "text-input", "japanese-analyzer", "archive-tools", "image-editor", "word", "ip-lookup"] as const;
+  const TOOL_ORDER = ["media-tools", "document-converter", "ocr", "speech-to-text", "text-input", "japanese-analyzer", "archive-tools", "image-editor", "word", "ip-lookup"] as const;
 
   let loading = $state(true);
   let resources = $state<RuntimeResourceItem[]>([]);
@@ -31,6 +32,7 @@
   let batchCurrentName = $state("");
   let clearingAll = $state(false);
   let showExtraOcrLangs = $state(false);
+  let showExtraWhisperModels = $state(false);
   let showBuckets = $state(false);
 
   let bannerMessage = $state("");
@@ -67,6 +69,14 @@
     extraOcrResources.filter((r) => statuses[r.id]?.cached).length,
   );
 
+  let extraWhisperResources = $derived(
+    resources.filter((r) => r.toolId === "speech-to-text" && r.whisperModelId && r.whisperModelId !== "whisper-base"),
+  );
+
+  let extraWhisperCachedCount = $derived(
+    extraWhisperResources.filter((r) => statuses[r.id]?.cached).length,
+  );
+
   let groupedTools = $derived.by(() => {
     const groups: { toolId: string; items: RuntimeResourceItem[] }[] = [];
     for (const toolId of TOOL_ORDER) {
@@ -85,6 +95,10 @@
         return i18n.locale === "zh-CN" ? `${lang.zhName} (${lang.version})` : `${lang.enName} (${lang.version})`;
       }
     }
+    if (item.whisperModelId) {
+      const model = WHISPER_MODELS.find((m) => m.id === item.whisperModelId);
+      if (model) return model.label;
+    }
     return item.nameKey ? t(item.nameKey) : item.id;
   }
 
@@ -93,6 +107,12 @@
       const lang = OCR_LANGUAGES.find((l) => l.id === item.ocrLangId);
       if (lang) {
         return i18n.locale === "zh-CN" ? lang.coversZh : lang.coversEn;
+      }
+    }
+    if (item.whisperModelId) {
+      const model = WHISPER_MODELS.find((m) => m.id === item.whisperModelId);
+      if (model) {
+        return i18n.locale === "zh-CN" ? model.zhDesc : model.enDesc;
       }
     }
     return item.descKey ? t(item.descKey) : "";
@@ -435,7 +455,9 @@
         {@const groupCachedBytes = group.items.reduce((s, item) => s + (statuses[item.id]?.sizeBytes || 0), 0)}
         {@const primaryItems = group.toolId === "ocr"
           ? group.items.filter((i) => !i.ocrLangId || i.ocrLangId === "ch")
-          : group.items}
+          : group.toolId === "speech-to-text"
+            ? group.items.filter((i) => !i.whisperModelId || i.whisperModelId === "whisper-base")
+            : group.items}
 
         <section class="panel tool-group">
           <div class="group-header">
@@ -551,6 +573,104 @@
                 </div>
               </div>
             {/each}
+
+            {#if group.toolId === "speech-to-text" && extraWhisperResources.length > 0}
+              <div class="ocr-extra-wrap">
+                <button
+                  type="button"
+                  class="btn btn-sm btn-ghost extra-toggle"
+                  onclick={() => (showExtraWhisperModels = !showExtraWhisperModels)}
+                >
+                  <Icon name="chevron-down" size={14} class={showExtraWhisperModels ? "chev rotated" : "chev"} />
+                  <span>
+                    {showExtraWhisperModels
+                      ? t("data.whisper.extraModelsHide")
+                      : t("data.whisper.extraModelsShow", {
+                          count: extraWhisperResources.length,
+                          cached: extraWhisperCachedCount,
+                        })}
+                  </span>
+                </button>
+
+                {#if showExtraWhisperModels}
+                  <div class="extra-list">
+                    {#each extraWhisperResources as item (item.id)}
+                      {@const st = statuses[item.id]}
+                      {@const prog = activeDownloads[item.id]}
+                      <div class="resource-row compact-row">
+                        <div class="res-info">
+                          <div class="res-title-line">
+                            <span class="res-name">{getResourceTitle(item)}</span>
+                          </div>
+                          <div class="res-desc">{getResourceDesc(item)}</div>
+                          {#if prog}
+                            <div class="inline-progress">
+                              <div class="progress-track">
+                                <div class="progress-fill" style="width: {prog.percent}%"></div>
+                              </div>
+                              <span class="mono prog-text">
+                                {t("data.status.downloading", { percent: prog.percent })}
+                                · {formatByteSize(prog.loadedBytes)} / {formatByteSize(prog.totalBytes)}
+                                {#if prog.currentFile}
+                                  · {prog.currentFile}
+                                {/if}
+                              </span>
+                            </div>
+                          {/if}
+                        </div>
+
+                        <div class="res-meta-actions">
+                          <div class="res-status-col">
+                            {#if st?.cached}
+                              <span class="badge badge-success">
+                                <Icon name="check" size={12} />
+                                <span>{formatByteSize(st.sizeBytes)}</span>
+                              </span>
+                            {:else}
+                              <span class="res-est mono">{t("data.estimated", { size: formatByteSize(item.estimatedBytes) })}</span>
+                            {/if}
+                          </div>
+
+                          <div class="res-btns">
+                            {#if prog}
+                              <button
+                                type="button"
+                                class="btn btn-sm"
+                                onclick={() => handleCancelItem(item.id)}
+                              >
+                                <Icon name="x" size={13} />
+                                <span>{t("common.cancel")}</span>
+                              </button>
+                            {:else if st?.cached}
+                              <button
+                                type="button"
+                                class="btn btn-sm btn-ghost danger-icon-btn"
+                                onclick={() => handleDeleteItem(item)}
+                                disabled={isAnyDownloading || clearingAll}
+                                title={t("data.action.delete")}
+                                aria-label={t("data.action.delete")}
+                              >
+                                <Icon name="trash" size={14} />
+                              </button>
+                            {:else}
+                              <button
+                                type="button"
+                                class="btn btn-sm"
+                                onclick={() => handleDownloadItem(item)}
+                                disabled={isAnyDownloading || clearingAll || overview?.supported === false}
+                              >
+                                <Icon name="download" size={13} />
+                                <span>{t("data.action.download")}</span>
+                              </button>
+                            {/if}
+                          </div>
+                        </div>
+                      </div>
+                    {/each}
+                  </div>
+                {/if}
+              </div>
+            {/if}
 
             {#if group.toolId === "ocr" && extraOcrResources.length > 0}
               <div class="ocr-extra-wrap">

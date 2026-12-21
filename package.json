@@ -34,6 +34,7 @@
     "@editorjs/warning": "^1.4.1",
     "@ffmpeg/ffmpeg": "^0.12.15",
     "@ffmpeg/util": "^0.12.2",
+    "@huggingface/transformers": "^4.3.2",
     "@jimp/core": "^2.3.0",
     "@jimp/wasm-avif": "^2.3.0",
     "@jimp/wasm-jpeg2000": "^2.3.0",

@@ -35,6 +35,15 @@ import {
   downloadAndCacheDatabase,
   inspectCachedDatabases,
 } from "../../tools/ip-lookup/mmdb-store";
+import {
+  WHISPER_MODELS,
+  type WhisperModelId,
+} from "../../tools/speech-to-text/models";
+import {
+  clearAllWhisperCache,
+  deleteWhisperModelCache,
+  inspectWhisperCache,
+} from "../../tools/speech-to-text/opfs-cache";
 
 export interface ResourceProgress {
   loadedBytes: number;
@@ -60,6 +69,7 @@ export interface RuntimeResourceItem {
   requiredForAll: boolean;
   source: "cdn" | "local";
   ocrLangId?: OcrLangId;
+  whisperModelId?: WhisperModelId;
 }
 
 export interface CacheBucketInfo {
@@ -214,6 +224,15 @@ export async function getAllRuntimeResources(): Promise<RuntimeResourceItem[]> {
       requiredForAll: lang.id === "ch",
       source: "cdn" as const,
       ocrLangId: lang.id,
+    })),
+    ...WHISPER_MODELS.map((model) => ({
+      id: `whisper-model-${model.id}`,
+      toolId: "speech-to-text",
+      estimatedBytes: model.estimatedBytes,
+      // Default balanced multilingual model (whisper-base) is included in one-click download all
+      requiredForAll: model.id === "whisper-base",
+      source: "cdn" as const,
+      whisperModelId: model.id,
     })),
     {
       id: "ime-zh",
@@ -525,12 +544,13 @@ export async function inspectAllResources(): Promise<{
   statuses: Record<string, RuntimeResourceStatus>;
   overview: CacheStorageOverview;
 }> {
-  const [resources, manifest, ffmpegStatus, pandocStatus, ocrStatuses, dictStatus, hwStatus, kuromojiStatus, ipDbMeta, overview] = await Promise.all([
+  const [resources, manifest, ffmpegStatus, pandocStatus, ocrStatuses, whisperSummary, dictStatus, hwStatus, kuromojiStatus, ipDbMeta, overview] = await Promise.all([
     getAllRuntimeResources(),
     loadSameOriginManifest(),
     checkFfmpegStatusDirect(),
     checkPandocStatusDirect(),
     checkOcrStatusesDirect(),
+    inspectWhisperCache(),
     checkDictCacheStatus(),
     checkHwCacheStatus(),
     checkKuromojiDictStatus(),
@@ -544,10 +564,21 @@ export async function inspectAllResources(): Promise<{
     checkSameOriginEntries(DOCX_CACHE_NAME, manifest.docxEngine),
   ]);
 
+  const whisperStatuses: Record<string, RuntimeResourceStatus> = {};
+  for (const model of WHISPER_MODELS) {
+    const st = whisperSummary.models[model.id];
+    whisperStatuses[`whisper-model-${model.id}`] = {
+      cached: Boolean(st?.cached),
+      sizeBytes: st?.sizeBytes ?? 0,
+      available: whisperSummary.supported,
+    };
+  }
+
   const statuses: Record<string, RuntimeResourceStatus> = {
     "ffmpeg-core": ffmpegStatus,
     "pandoc-wasm": pandocStatus,
     ...ocrStatuses,
+    ...whisperStatuses,
     "ime-zh": { cached: dictStatus.zhCached, sizeBytes: dictStatus.zhBytes },
     "ime-ja": { cached: dictStatus.jaCached, sizeBytes: dictStatus.jaBytes },
     "hw-cjk": { cached: hwStatus.cjkCached, sizeBytes: hwStatus.cjkBytes },
@@ -746,6 +777,24 @@ export async function downloadRuntimeResource(
     return;
   }
 
+  if (id.startsWith("whisper-model-")) {
+    const modelId = id.slice("whisper-model-".length) as WhisperModelId;
+    const mod = await import("../../tools/speech-to-text/whisper-client");
+    await mod.prefetchWhisperModel(
+      modelId,
+      (p) => {
+        onProgress?.({
+          loadedBytes: p.loadedBytes,
+          totalBytes: p.totalBytes,
+          percent: p.percent,
+          currentFile: p.currentFile ? p.currentFile.split("/").pop() : undefined,
+        });
+      },
+      signal,
+    );
+    return;
+  }
+
   if (id === "ime-zh") {
     await prefetchZhDictionary((p) => {
       onProgress?.({ loadedBytes: p.loadedBytes, totalBytes: p.totalBytes, percent: p.percent });
@@ -845,6 +894,20 @@ export async function deleteRuntimeResource(id: string): Promise<void> {
     return;
   }
 
+  if (id.startsWith("whisper-model-")) {
+    const modelId = id.slice("whisper-model-".length) as WhisperModelId;
+    try {
+      const mod = await import("../../tools/speech-to-text/whisper-client");
+      if (mod.whisperClient.getLoadedModel()?.modelId === modelId) {
+        await mod.whisperClient.dispose();
+      }
+    } catch {
+      // ignore
+    }
+    await deleteWhisperModelCache(modelId);
+    return;
+  }
+
   if (id === "ime-zh") {
     await clearDictCache("zh");
     return;
@@ -905,6 +968,13 @@ export async function clearAllCachesAndReload(): Promise<void> {
     } catch {
       // Ignore cache deletion errors
     }
+  }
+
+  // 1b. Delete OPFS Whisper model cache
+  try {
+    await clearAllWhisperCache();
+  } catch {
+    // Ignore OPFS deletion errors
   }
 
   // 2. Unregister all Service Worker registrations

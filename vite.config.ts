@@ -289,18 +289,22 @@ function externalizePrebuiltVendors(): Plugin {
  */
 function externalizeOrtWasmAsset(): Plugin {
   const ortVersion = readPkgVersion("onnxruntime-web");
-  const cdnWasmUrl = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ortVersion}/dist/ort-wasm-simd-threaded.jsep.wasm`;
-  const targetPattern = /new URL\((["'])ort-wasm-simd-threaded\.jsep\.wasm\1,\s*import\.meta\.url\)/g;
+  const cdnBase = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ortVersion}/dist/`;
+  const targetPattern = /new URL\((["'])(ort-wasm-simd-threaded\.(?:jsep|asyncify)\.wasm)\1,\s*import\.meta\.url\)/g;
 
   return {
     name: "externalize-ort-wasm-asset",
     apply: "build",
     enforce: "pre",
     transform(code, id) {
-      if (!id.includes("onnxruntime-web") || !code.includes("ort-wasm-simd-threaded.jsep.wasm")) {
+      if (
+        (!id.includes("onnxruntime-web") && !id.includes("@huggingface/transformers")) ||
+        (!code.includes("ort-wasm-simd-threaded.jsep.wasm") &&
+          !code.includes("ort-wasm-simd-threaded.asyncify.wasm"))
+      ) {
         return null;
       }
-      const replaced = code.replace(targetPattern, `new URL("${cdnWasmUrl}")`);
+      const replaced = code.replace(targetPattern, (_m, _q, filename) => `new URL("${cdnBase}${filename}")`);
       if (replaced === code) return null;
       return { code: replaced, map: null };
     },
@@ -627,6 +631,7 @@ export default defineConfig({
   ],
   worker: {
     format: "es",
+    plugins: () => [externalizeOrtWasmAsset()],
   },
   optimizeDeps: {
     include: [
@@ -653,6 +658,7 @@ export default defineConfig({
       "@resvg/resvg-wasm",
       "onnxruntime-web",
       "ppu-paddle-ocr",
+      "@huggingface/transformers",
       "@sqlite.org/sqlite-wasm",
       "@libmedia/avplayer",
     ],
