@@ -621,6 +621,13 @@
     <path d="M14 8v7" />
     <path d="M18 5v13" />
     <path d="M22 10v3" />
+  {:else if name === "locate"}
+    <line x1="2" x2="5" y1="12" y2="12" />
+    <line x1="19" x2="22" y1="12" y2="12" />
+    <line x1="12" x2="12" y1="2" y2="5" />
+    <line x1="12" x2="12" y1="19" y2="22" />
+    <circle cx="12" cy="12" r="7" />
+    <circle cx="12" cy="12" r="2.5" fill="currentColor" />
   {:else}
     <circle cx="12" cy="12" r="9" />
   {/if}
