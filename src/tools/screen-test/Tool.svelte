@@ -4,14 +4,15 @@
   import { createToolParams } from "../../lib/router/router.svelte";
   import DisplayTestPanel from "./DisplayTestPanel.svelte";
   import ScreenCalcPanel from "./ScreenCalcPanel.svelte";
+  import VideoInterfacePanel from "./VideoInterfacePanel.svelte";
 
-  type TabId = "test" | "calc";
+  type TabId = "test" | "calc" | "interface";
 
   const params = createToolParams({
     tab: "test",
   });
 
-  if (params.state.tab !== "test" && params.state.tab !== "calc") {
+  if (params.state.tab !== "test" && params.state.tab !== "calc" && params.state.tab !== "interface") {
     params.state.tab = "test";
   }
 
@@ -47,12 +48,25 @@
       <Icon name="calculator" size={15} />
       <span>{t("screen.tab.calc")}</span>
     </button>
+    <button
+      type="button"
+      role="tab"
+      aria-selected={activeTab === "interface"}
+      class="tab-btn"
+      class:active={activeTab === "interface"}
+      onclick={() => (params.state.tab = "interface")}
+    >
+      <Icon name="zap" size={15} />
+      <span>{t("screen.tab.interface")}</span>
+    </button>
   </div>
 
   {#if activeTab === "test"}
     <DisplayTestPanel />
-  {:else}
+  {:else if activeTab === "calc"}
     <ScreenCalcPanel />
+  {:else}
+    <VideoInterfacePanel />
   {/if}
 </div>
 
