@@ -65,6 +65,7 @@
     "kuroshiro-analyzer-kuromoji": "^1.1.0",
     "mammoth": "^1.13.1",
     "markdown-it": "^15.1.0",
+    "mdb-reader": "^4.0.0",
     "mermaid": "^12.4.1",
     "mmdb-lib": "^3.0.5",
     "onnxruntime-web": "^1.31.1",

@@ -26,6 +26,10 @@ import {
   clearAllViewerSessions,
   deleteViewerSession,
 } from "../../tools/image-viewer/viewer-storage";
+import {
+  clearAllAccessRecords,
+  deleteAccessRecord,
+} from "../../tools/access/access-storage";
 
 export interface HistoryEntry {
   id: string;
@@ -326,6 +330,8 @@ class HistoryStore {
       void deleteMediaSession(id);
     } else if (existing?.toolId === "image-viewer") {
       void deleteViewerSession(id);
+    } else if (existing?.toolId === "access") {
+      void deleteAccessRecord(id);
     }
 
     if (this.useFallback || !this.db) {
@@ -357,6 +363,8 @@ class HistoryStore {
         void clearAllMediaSessions();
       } else if (toolId === "image-viewer") {
         void clearAllViewerSessions();
+      } else if (toolId === "access") {
+        void clearAllAccessRecords();
       }
       if (this.useFallback || !this.db) {
         this.persistFallback();
@@ -377,6 +385,7 @@ class HistoryStore {
       void clearAllRecordingRecords();
       void clearAllMediaSessions();
       void clearAllViewerSessions();
+      void clearAllAccessRecords();
       for (const docToolId of DOCUMENT_TOOL_IDS) {
         setLastOpenedDocId(docToolId, null);
       }
