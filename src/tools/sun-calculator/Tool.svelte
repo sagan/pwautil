@@ -7,6 +7,7 @@
   import { historyStore } from "../../lib/storage/history.svelte";
   import { findClosestMajorCity, findDefaultCityForTimeZone } from "./cities-data";
   import DaylightCurveChart from "./DaylightCurveChart.svelte";
+  import EarthViewChart from "./EarthViewChart.svelte";
   import {
     addOrUpdateLocation,
     loadLastLocation,
@@ -16,6 +17,14 @@
     type SavedLocation,
   } from "./location-storage";
   import LocationPicker from "./LocationPicker.svelte";
+  import {
+    getDailyMoonEvents,
+    getDailyMoonPath,
+    getMoonIllumination,
+    getMoonPosition,
+    getSublunarPoint,
+  } from "./lunar-engine";
+  import MoonPhaseCard from "./MoonPhaseCard.svelte";
   import SkyDomeChart from "./SkyDomeChart.svelte";
   import {
     dateToDayOfYear,
@@ -32,6 +41,7 @@
     getDailySunEvents,
     getLocalParts,
     getSolarPosition,
+    getSubsolarPoint,
     getTimeZoneOffsetMinutes,
     localDateTimeToUtc,
   } from "./solar-engine";
@@ -77,7 +87,12 @@
     name: initLoc.name,
     date: `${initParts.year}-${pad2(initParts.month)}-${pad2(initParts.day)}`,
     time: `${pad2(initParts.hour)}:${pad2(initParts.minute)}`,
+    view: "sky",
   });
+
+  if (params.state.view !== "sky" && params.state.view !== "earth") {
+    params.state.view = "sky";
+  }
 
   // Validate numeric params
   if (!Number.isFinite(params.state.lat) || params.state.lat < -90 || params.state.lat > 90) {
@@ -182,6 +197,33 @@
     getDailySolarPath(parsedDate.year, 12, 21, params.state.lat, params.state.lng, params.state.tz, 96),
   );
 
+  // Core lunar & 3D Earth space calculations
+  let moonPos = $derived(getMoonPosition(targetUtcDate, params.state.lat, params.state.lng));
+  let moonIllumination = $derived(getMoonIllumination(targetUtcDate));
+  let subsolar = $derived(getSubsolarPoint(targetUtcDate));
+  let sublunar = $derived(getSublunarPoint(targetUtcDate));
+  let moonEvents = $derived(
+    getDailyMoonEvents(
+      parsedDate.year,
+      parsedDate.month,
+      parsedDate.day,
+      params.state.lat,
+      params.state.lng,
+      params.state.tz,
+    ),
+  );
+  let moonPath = $derived(
+    getDailyMoonPath(
+      parsedDate.year,
+      parsedDate.month,
+      parsedDate.day,
+      params.state.lat,
+      params.state.lng,
+      params.state.tz,
+      96,
+    ),
+  );
+
   let daylightFormatted = $derived(formatDuration(dailyEvents.daylightMinutes));
   let nightFormatted = $derived(formatDuration(dailyEvents.nightMinutes));
   let compassDir = $derived(getCompassLabel(currentPos.azimuth, i18n.locale));
@@ -204,6 +246,7 @@
     const name = params.state.name;
     const date = params.state.date;
     const time = params.state.time;
+    const view = params.state.view;
     params.syncToUrl();
     saveLastLocation({ name, lat, lng, timeZone: tz });
 
@@ -212,7 +255,7 @@
         summary: `${name} · ${date} ${time} (${currentPos.altitude >= 0 ? "+" : ""}${currentPos.altitude.toFixed(1)}° / ${currentPos.azimuth.toFixed(1)}°)`,
         inputPreview: `${name} (${lat.toFixed(2)}, ${lng.toFixed(2)}) ${date} ${time}`,
         outputPreview: `Alt ${currentPos.altitude.toFixed(1)}°, Az ${currentPos.azimuth.toFixed(1)}°`,
-        params: { lat, lng, tz, name, date, time },
+        params: { lat, lng, tz, name, date, time, view },
       });
     }
   });
@@ -407,6 +450,8 @@
       `${t("sun.event.sunrise")}: ${formatTimeInZone(dailyEvents.sunrise.date, params.state.tz)}`,
       `${t("sun.metric.solarNoon")}: ${formatTimeInZone(dailyEvents.solarNoon, params.state.tz)} (${dailyEvents.solarNoonAltitude.toFixed(1)}°)`,
       `${t("sun.event.sunset")}: ${formatTimeInZone(dailyEvents.sunset.date, params.state.tz)}`,
+      `${t("sun.moon.altitude")}: ${moonPos.altitude >= 0 ? "+" : ""}${moonPos.altitude.toFixed(2)}° | ${t("sun.moon.azimuth")}: ${moonPos.azimuth.toFixed(2)}° (${getCompassLabel(moonPos.azimuth, i18n.locale)})`,
+      `${t("sun.moon.illumination")}: ${(moonIllumination.fraction * 100).toFixed(1)}% | ${t("sun.moon.moonrise")}: ${formatTimeInZone(moonEvents.moonrise.date, params.state.tz)} | ${t("sun.moon.moonset")}: ${formatTimeInZone(moonEvents.moonset.date, params.state.tz)}`,
     ];
     return lines.join("\n");
   });
@@ -552,19 +597,61 @@
     {/if}
   </div>
 
-  <!-- Main Interactive Showcase Card (matches reference screenshot layout) -->
+  <!-- Main Interactive Showcase Card (Sky Dome / 3D Earth View Switcher) -->
   <div class="panel showcase-panel">
-    <SkyDomeChart
-      {selectedPath}
-      {summerSolsticePath}
-      {equinoxPath}
-      {winterSolsticePath}
-      {currentPos}
-      events={dailyEvents}
-      timeZone={params.state.tz}
-      {isPlaying}
-      onTogglePlay={togglePlay}
-    />
+    <div class="view-switcher-bar">
+      <div class="segmented">
+        <button
+          type="button"
+          class:active={params.state.view === "sky"}
+          onclick={() => (params.state.view = "sky")}
+        >
+          <Icon name="sun" size={14} />
+          {t("sun.view.skyDome")}
+        </button>
+        <button
+          type="button"
+          class:active={params.state.view === "earth"}
+          onclick={() => (params.state.view = "earth")}
+        >
+          <Icon name="globe" size={14} />
+          {t("sun.view.earth3d")}
+        </button>
+      </div>
+      <span class="view-mode-hint">
+        {params.state.view === "sky" ? t("sun.view.skyHint") : t("sun.view.earthHint")}
+      </span>
+    </div>
+
+    {#if params.state.view === "sky"}
+      <SkyDomeChart
+        {selectedPath}
+        {summerSolsticePath}
+        {equinoxPath}
+        {winterSolsticePath}
+        {currentPos}
+        events={dailyEvents}
+        {moonPath}
+        {moonPos}
+        {moonIllumination}
+        {moonEvents}
+        lat={params.state.lat}
+        timeZone={params.state.tz}
+        {isPlaying}
+        onTogglePlay={togglePlay}
+      />
+    {:else}
+      <EarthViewChart
+        lat={params.state.lat}
+        lng={params.state.lng}
+        locationName={params.state.name}
+        {subsolar}
+        {sublunar}
+        moonFraction={moonIllumination.fraction}
+        {isPlaying}
+        onTogglePlay={togglePlay}
+      />
+    {/if}
 
     <!-- 4-Column Key Metrics Strip -->
     <div class="metrics-strip">
@@ -682,6 +769,16 @@
     </div>
   </div>
 
+  <!-- Moon Position & Phase Card -->
+  <MoonPhaseCard
+    {moonPos}
+    illumination={moonIllumination}
+    events={moonEvents}
+    timeZone={params.state.tz}
+    lat={params.state.lat}
+    onJumpToTime={jumpToDateTime}
+  />
+
   <!-- Detailed Calculations & 24h Curve Grid -->
   <div class="split-grid">
     <!-- Left: Daily Events & Twilight Schedule -->
@@ -746,8 +843,10 @@
         </div>
         <DaylightCurveChart
           {selectedPath}
+          {moonPath}
           {currentMinuteOfDay}
           {currentPos}
+          {moonPos}
           onSelectMinute={(m) => {
             stopAnimation();
             setMinuteOfDay(m);
@@ -985,6 +1084,28 @@
   .showcase-panel {
     padding: 0;
     overflow: hidden;
+  }
+
+  .view-switcher-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border);
+    background: color-mix(in srgb, var(--bg-subtle) 45%, var(--bg-elevated));
+  }
+
+  .view-switcher-bar .segmented button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .view-mode-hint {
+    font-size: 12px;
+    color: var(--text-muted);
   }
 
   .metrics-strip {

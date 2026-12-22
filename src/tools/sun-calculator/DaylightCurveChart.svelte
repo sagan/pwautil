@@ -1,15 +1,19 @@
 <script lang="ts">
   import { t } from "../../lib/i18n/i18n.svelte";
+  import { type MoonPathPoint, type MoonPosition } from "./lunar-engine";
   import { type SolarPathPoint, type SolarPosition } from "./solar-engine";
 
   interface Props {
     selectedPath: SolarPathPoint[];
+    moonPath?: MoonPathPoint[];
     currentMinuteOfDay: number;
     currentPos: SolarPosition;
+    moonPos?: MoonPosition;
     onSelectMinute: (minute: number) => void;
   }
 
-  let { selectedPath, currentMinuteOfDay, currentPos, onSelectMinute }: Props = $props();
+  let { selectedPath, moonPath = [], currentMinuteOfDay, currentPos, moonPos, onSelectMinute }: Props =
+    $props();
 
   const W = 640;
   const H = 195;
@@ -48,6 +52,16 @@
     );
   });
 
+  let moonCurvePath = $derived.by(() => {
+    if (moonPath.length === 0) return "";
+    return (
+      "M " +
+      moonPath
+        .map((p) => `${xForMin(p.minuteOfDay).toFixed(1)} ${yForAlt(p.altitude).toFixed(1)}`)
+        .join(" L ")
+    );
+  });
+
   // Filled area above horizon
   let dayAreaPath = $derived.by(() => {
     if (selectedPath.length === 0) return "";
@@ -59,6 +73,7 @@
 
   let curX = $derived(xForMin(currentMinuteOfDay));
   let curY = $derived(yForAlt(currentPos.altitude));
+  let curMoonY = $derived(moonPos ? yForAlt(moonPos.altitude) : null);
 
   function updateFromPointer(e: PointerEvent) {
     if (!svgEl) return;
@@ -141,16 +156,37 @@
       </text>
     {/each}
 
-    <!-- Daylight shaded area & altitude curve -->
+    <!-- Daylight shaded area & altitude curves -->
     {#if dayAreaPath}
       <path d={dayAreaPath} fill="url(#dayAreaGrad)" />
+    {/if}
+    {#if moonCurvePath}
+      <path
+        d={moonCurvePath}
+        fill="none"
+        stroke="#818cf8"
+        stroke-width="1.9"
+        stroke-dasharray="5 3"
+        stroke-linecap="round"
+        opacity="0.9"
+      />
     {/if}
     {#if curvePath}
       <path d={curvePath} fill="none" stroke="#eab308" stroke-width="2.4" stroke-linecap="round" />
     {/if}
 
-    <!-- Current time vertical scrubber line & dot -->
+    <!-- Current time vertical scrubber line & Sun/Moon dots -->
     <line x1={curX} y1={PAD_T} x2={curX} y2={PAD_T + PLOT_H} stroke="var(--primary)" stroke-width="1.3" stroke-dasharray="3 2" />
+    {#if curMoonY !== null && moonPos}
+      <circle
+        cx={curX}
+        cy={curMoonY}
+        r="4.5"
+        fill={moonPos.altitude >= 0 ? "#818cf8" : "#64748b"}
+        stroke="var(--bg-elevated)"
+        stroke-width="1.8"
+      />
+    {/if}
     <circle
       cx={curX}
       cy={curY}

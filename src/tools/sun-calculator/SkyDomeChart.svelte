@@ -2,6 +2,12 @@
   import Icon from "../../lib/components/Icon.svelte";
   import { i18n, t } from "../../lib/i18n/i18n.svelte";
   import {
+    type DailyMoonEvents,
+    type MoonIllumination,
+    type MoonPathPoint,
+    type MoonPosition,
+  } from "./lunar-engine";
+  import {
     formatTimeInZone,
     type DailySunEvents,
     type SolarPathPoint,
@@ -15,6 +21,11 @@
     winterSolsticePath: SolarPathPoint[];
     currentPos: SolarPosition;
     events: DailySunEvents;
+    moonPath: MoonPathPoint[];
+    moonPos: MoonPosition;
+    moonIllumination: MoonIllumination;
+    moonEvents: DailyMoonEvents;
+    lat: number;
     timeZone: string;
     isPlaying: boolean;
     onTogglePlay: () => void;
@@ -27,10 +38,17 @@
     winterSolsticePath,
     currentPos,
     events,
+    moonPath,
+    moonPos,
+    moonIllumination,
+    moonEvents,
+    lat,
     timeZone,
     isPlaying,
     onTogglePlay,
   }: Props = $props();
+
+  let showMoon = $state(true);
 
   // Interactive 3D camera state (degrees)
   // Default matches the reference view: camera at NNW looking SSE, pitch ~22°
@@ -137,7 +155,10 @@
    * Build two SVG path strings for a solar path: one for above-horizon (alt >= 0) and one for below-horizon (alt < 0).
    * Interpolates exact horizon crossings (alt = 0) so the solid and dashed segments meet cleanly.
    */
-  function buildSplitPath(points: SolarPathPoint[]): { above: string; below: string } {
+  function buildSplitPath(points: { altitude: number; azimuth: number }[]): {
+    above: string;
+    below: string;
+  } {
     const aboveSegs: string[] = [];
     const belowSegs: string[] = [];
     let curAbove: string[] = [];
@@ -238,11 +259,46 @@
   let centerPt = $derived(project3D(0, 0, 0));
   let gnomonTop = $derived(project3D(0, 0, 0.14));
 
-  // Solar paths
+  // Solar & Lunar paths
   let winterSvg = $derived(buildSplitPath(winterSolsticePath));
   let equinoxSvg = $derived(buildSplitPath(equinoxPath));
   let summerSvg = $derived(buildSplitPath(summerSolsticePath));
   let selectedSvg = $derived(buildSplitPath(selectedPath));
+  let moonSvg = $derived(buildSplitPath(moonPath));
+
+  // Current Moon projection
+  let moon3D = $derived(altAzTo3D(moonPos.altitude, moonPos.azimuth, 1));
+  let moonProj = $derived(project3D(moon3D[0], moon3D[1], moon3D[2]));
+  let moonGroundProj = $derived(project3D(moon3D[0], moon3D[1], 0));
+  let moonAbove = $derived(moonPos.altitude >= 0);
+  let moonRiseProj = $derived(
+    moonEvents.moonrise.azimuth !== null ? projectAltAz(0, moonEvents.moonrise.azimuth, 1) : null,
+  );
+  let moonSetProj = $derived(
+    moonEvents.moonset.azimuth !== null ? projectAltAz(0, moonEvents.moonset.azimuth, 1) : null,
+  );
+  let moonAltText = $derived(
+    `☽ ${moonPos.altitude >= 0 ? "+" : ""}${moonPos.altitude.toFixed(1)}°`,
+  );
+  let moonBadgeX = $derived(clampX(moonProj.sx, 38));
+  let moonBadgeY = $derived(clampY(moonProj.sy + (moonProj.sy < 85 ? 23 : -21), 13));
+
+  // Mini moon lit-disc path centered at (0,0) with radius 6.5
+  let miniMoonLitPath = $derived.by(() => {
+    const r = 6.5;
+    const f = moonIllumination.fraction;
+    if (f <= 0.01) return "";
+    if (f >= 0.99) return `M 0 ${-r} A ${r} ${r} 0 1 1 0 ${r} A ${r} ${r} 0 1 1 0 ${-r} Z`;
+    const litRight = lat < 0 ? !moonIllumination.isWaxing : moonIllumination.isWaxing;
+    const rx = Math.abs(2 * f - 1) * r;
+    if (litRight) {
+      const s = f < 0.5 ? 0 : 1;
+      return `M 0 ${-r} A ${r} ${r} 0 0 1 0 ${r} A ${rx.toFixed(2)} ${r} 0 0 ${s} 0 ${-r} Z`;
+    } else {
+      const s = f < 0.5 ? 1 : 0;
+      return `M 0 ${-r} A ${r} ${r} 0 0 0 0 ${r} A ${rx.toFixed(2)} ${r} 0 0 ${s} 0 ${-r} Z`;
+    }
+  });
 
   // Current sun & ground projection
   let sun3D = $derived(altAzTo3D(currentPos.altitude, currentPos.azimuth, 1));
@@ -318,6 +374,16 @@
         <span class="legend-dot" style="background: #eab308;"></span>
         {t("sun.legend.selectedDate")}
       </span>
+      <button
+        type="button"
+        class="legend-toggle"
+        class:active={showMoon}
+        onclick={() => (showMoon = !showMoon)}
+        title={t("sun.legend.toggleMoon")}
+      >
+        <span class="legend-dot" style="background: #818cf8;"></span>
+        {t("sun.legend.moonPath")}
+      </button>
     </div>
 
     <div class="sky-legend-actions">
@@ -351,6 +417,11 @@
           <stop offset="55%" stop-color="#f59e0b" />
           <stop offset="100%" stop-color="#ea580c" />
         </radialGradient>
+        <radialGradient id="moonOrbGlow" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#a5b4fc" stop-opacity="0.7" />
+          <stop offset="55%" stop-color="#818cf8" stop-opacity="0.25" />
+          <stop offset="100%" stop-color="#818cf8" stop-opacity="0" />
+        </radialGradient>
         <filter id="pillShadow" x="-15%" y="-15%" width="130%" height="140%">
           <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-opacity="0.12" />
         </filter>
@@ -368,6 +439,9 @@
       {/if}
       {#if selectedSvg.below}
         <path d={selectedSvg.below} fill="none" stroke="#eab308" stroke-width="1.8" stroke-dasharray="4 3" opacity="0.55" />
+      {/if}
+      {#if showMoon && moonSvg.below}
+        <path d={moonSvg.below} fill="none" stroke="#818cf8" stroke-width="1.5" stroke-dasharray="3 3" opacity="0.4" />
       {/if}
 
       <!-- 2. Celestial dome wireframe guides -->
@@ -443,6 +517,17 @@
           stroke-linecap="round"
         />
       {/if}
+      {#if showMoon && moonSvg.above}
+        <path
+          d={moonSvg.above}
+          fill="none"
+          stroke="#818cf8"
+          stroke-width="2.2"
+          stroke-linecap="round"
+          stroke-dasharray="6 3"
+          opacity="0.9"
+        />
+      {/if}
 
       <!-- 6. Sun drop-line to horizon & azimuth line -->
       <line
@@ -490,6 +575,51 @@
           <rect x={sx - 44} y={sy - 11} width="88" height="22" rx="6" class="pill-bg" />
           <text x={sx} y={sy} text-anchor="middle" dominant-baseline="central" class="pill-text">
             {setLabel}
+          </text>
+        </g>
+      {/if}
+
+      <!-- 8b. Moon orb, drop-line, rise/set dots & altitude badge -->
+      {#if showMoon}
+        {#if moonRiseProj}
+          <circle cx={moonRiseProj.sx} cy={moonRiseProj.sy} r="3.2" fill="#818cf8" stroke="var(--bg-elevated)" stroke-width="1.2" />
+        {/if}
+        {#if moonSetProj}
+          <circle cx={moonSetProj.sx} cy={moonSetProj.sy} r="3.2" fill="#6366f1" stroke="var(--bg-elevated)" stroke-width="1.2" />
+        {/if}
+        <line
+          x1={centerPt.sx}
+          y1={centerPt.sy}
+          x2={moonProj.sx}
+          y2={moonProj.sy}
+          stroke="#818cf8"
+          stroke-width="1.1"
+          stroke-dasharray="3 3"
+          opacity={moonAbove ? 0.65 : 0.35}
+        />
+        {#if moonAbove}
+          <line
+            x1={moonProj.sx}
+            y1={moonProj.sy}
+            x2={moonGroundProj.sx}
+            y2={moonGroundProj.sy}
+            stroke="#818cf8"
+            stroke-width="1"
+            stroke-dasharray="2 3"
+            opacity="0.45"
+          />
+          <circle cx={moonProj.sx} cy={moonProj.sy} r="16" fill="url(#moonOrbGlow)" />
+        {/if}
+        <g transform="translate({moonProj.sx.toFixed(1)}, {moonProj.sy.toFixed(1)})" opacity={moonAbove ? 1 : 0.65}>
+          <circle cx="0" cy="0" r="6.8" fill="#1e293b" stroke="#c7d2fe" stroke-width="1.4" />
+          {#if miniMoonLitPath}
+            <path d={miniMoonLitPath} fill="#f8fafc" />
+          {/if}
+        </g>
+        <g filter="url(#pillShadow)" opacity={moonAbove ? 0.96 : 0.78}>
+          <rect x={moonBadgeX - 34} y={moonBadgeY - 10} width="68" height="20" rx="6" class="pill-bg pill-moon-bg" />
+          <text x={moonBadgeX} y={moonBadgeY} text-anchor="middle" dominant-baseline="central" class="pill-text pill-moon-text">
+            {moonAltText}
           </text>
         </g>
       {/if}
@@ -571,6 +701,48 @@
     height: 9px;
     border-radius: 50%;
     flex-shrink: 0;
+  }
+
+  .legend-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text-muted);
+    border-radius: 999px;
+    padding: 2px 9px;
+    font-size: 12px;
+    opacity: 0.65;
+    transition:
+      opacity 0.15s,
+      border-color 0.15s,
+      background 0.15s,
+      color 0.15s;
+  }
+
+  .legend-toggle:hover {
+    opacity: 0.9;
+  }
+
+  .legend-toggle.active {
+    opacity: 1;
+    color: var(--text);
+    border-color: rgba(129, 140, 248, 0.5);
+    background: rgba(129, 140, 248, 0.1);
+  }
+
+  .pill-moon-bg {
+    stroke: rgba(129, 140, 248, 0.45);
+  }
+
+  .pill-moon-text {
+    fill: #6366f1;
+    font-size: 10.5px;
+  }
+
+  :global([data-theme="dark"]) .pill-moon-text {
+    fill: #a5b4fc;
   }
 
   .sky-legend-actions {

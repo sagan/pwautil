@@ -589,3 +589,18 @@ export function formatLng(lng: number): string {
   const dir = lng >= 0 ? "E" : "W";
   return `${Math.abs(lng).toFixed(2)}° ${dir}`;
 }
+
+/**
+ * Geographic point on Earth where the Sun is directly at the zenith (subsolar point).
+ */
+export function getSubsolarPoint(date: Date): { lat: number; lng: number } {
+  const pos = getSolarPosition(date, 0, 0);
+  const utcMinutes =
+    date.getUTCHours() * 60 +
+    date.getUTCMinutes() +
+    date.getUTCSeconds() / 60 +
+    date.getUTCMilliseconds() / 60000;
+  let lng = 180 - (utcMinutes + pos.equationOfTime) / 4;
+  lng = ((((lng + 180) % 360) + 360) % 360) - 180;
+  return { lat: pos.declination, lng };
+}
