@@ -838,17 +838,29 @@ export function evaluateBoard(board: BackgammonBoardSnapshot, color: BackgammonC
 
   if (!contact) {
     // Pure race / bear-off phase
-    score += (oppPips - myPips) * 6.5;
-    score += board.borneOff[color] * 28;
-    score -= board.borneOff[opp] * 28;
+    score += (oppPips - myPips) * 7.2;
+    score += board.borneOff[color] * 32;
+    score -= board.borneOff[opp] * 32;
 
-    // Penalize empty points / gaps and high stacks during bear-off
+    // Penalize empty gaps and heavy stacks during bear-off, and reward clearing highest points
     const homeStart = color === "white" ? 0 : 18;
     const homeEnd = color === "white" ? 5 : 23;
+    let highestOccupied = -1;
+    let occupiedPoints = 0;
     for (let i = homeStart; i <= homeEnd; i++) {
       const cnt = getCheckerCount(board, i, color);
-      if (cnt > 3) score -= (cnt - 3) * 4;
+      if (cnt > 0) {
+        occupiedPoints++;
+        const dist = color === "white" ? i + 1 : 24 - i;
+        if (dist > highestOccupied) highestOccupied = dist;
+        if (cnt > 3) score -= (cnt - 3) * 4.5;
+      }
     }
+    // Slight preference for smooth distribution without wasted pips on point 1
+    const aceIdx = color === "white" ? 0 : 23;
+    const aceCount = getCheckerCount(board, aceIdx, color);
+    if (aceCount > 2 && highestOccupied > 2) score -= (aceCount - 2) * 3.5;
+    score += occupiedPoints * 2.5;
     return score;
   }
 
@@ -937,9 +949,19 @@ export function evaluateBoard(board: BackgammonBoardSnapshot, color: BackgammonC
     }
   }
 
-  // Prime bonus (3+ consecutive made points)
-  if (maxMyPrime >= 3) score += (maxMyPrime - 2) * (maxMyPrime - 1) * 9;
-  if (maxOppPrime >= 3) score -= (maxOppPrime - 2) * (maxOppPrime - 1) * 8;
+  // Prime bonus (3+ consecutive made points), scaled by whether opponent has checkers trapped behind it
+  let oppTrapped = board.bar[opp] > 0 ? 2 : 0;
+  let myTrapped = board.bar[color] > 0 ? 2 : 0;
+  for (let i = 0; i < 6; i++) {
+    const myHomeIdx = color === "white" ? i : 23 - i;
+    const oppHomeIdx = opp === "white" ? i : 23 - i;
+    if (getCheckerCount(board, myHomeIdx, opp) > 0) oppTrapped += getCheckerCount(board, myHomeIdx, opp);
+    if (getCheckerCount(board, oppHomeIdx, color) > 0) myTrapped += getCheckerCount(board, oppHomeIdx, color);
+  }
+  const myPrimeMult = oppTrapped > 0 ? 1.35 : 0.65;
+  const oppPrimeMult = myTrapped > 0 ? 1.35 : 0.65;
+  if (maxMyPrime >= 3) score += (maxMyPrime - 2) * (maxMyPrime - 1) * 10 * myPrimeMult;
+  if (maxOppPrime >= 3) score -= (maxOppPrime - 2) * (maxOppPrime - 1) * 9 * oppPrimeMult;
 
   return score;
 }
@@ -1006,17 +1028,19 @@ export function findBestBackgammonTurn(
     return pick.seq.steps;
   }
 
-  if (difficulty === "hard") {
-    return scored[0].seq.steps;
-  }
+  // Hard & Master: 2-ply Expectiminimax over top candidates and all 21 opponent dice rolls
+  const maxCands = difficulty === "master" ? 12 : 5;
+  const timeBudgetMs = difficulty === "master" ? 1000 : 380;
+  const deadline = Date.now() + timeBudgetMs;
 
-  // Master: 2-ply Expectiminimax over top candidates and all 21 opponent dice rolls
-  const candidates = scored.slice(0, Math.min(7, scored.length));
+  const candidates = scored.slice(0, Math.min(maxCands, scored.length));
   const opp = oppositeColor(color);
   let bestSeq = candidates[0].seq;
   let bestExpected = -Infinity;
 
-  for (const cand of candidates) {
+  for (let ci = 0; ci < candidates.length; ci++) {
+    if (ci >= 2 && Date.now() > deadline) break;
+    const cand = candidates[ci];
     if (cand.seq.board.borneOff[color] >= 15) {
       return cand.seq.steps;
     }

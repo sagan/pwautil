@@ -7,6 +7,14 @@
     persistGameSession,
     startNewGameSessionId,
   } from "../../lib/games/game-session";
+  import GameToolbarControls from "../../lib/games/GameToolbarControls.svelte";
+  import {
+    playCardSound,
+    playClearSound,
+    playSelectSound,
+    playUndoSound,
+    playWinSound,
+  } from "../../lib/games/sound.svelte";
   import { t } from "../../lib/i18n/i18n.svelte";
   import {
     createNewFreeCell,
@@ -71,9 +79,14 @@
 
   function applyNext(next: FreeCellState | null) {
     if (!next) return;
+    const prevFound = freeCellFoundationCount(game);
+    const nextFound = freeCellFoundationCount(next);
     game = next;
     selected = null;
     hint = null;
+    if (next.won) playWinSound();
+    else if (nextFound > prevFound) playClearSound();
+    else playCardSound();
     scheduleSave(next.won);
   }
 
@@ -88,7 +101,10 @@
     }
     if (game.freeCells[idx]) {
       if (selected?.zone === "free" && selected.index === idx) selected = null;
-      else selected = { zone: "free", index: idx };
+      else {
+        selected = { zone: "free", index: idx };
+        playSelectSound();
+      }
     } else {
       selected = null;
     }
@@ -115,6 +131,7 @@
         selected = null;
       } else {
         selected = { zone: "cascade", pile, index };
+        playSelectSound();
       }
     } else {
       selected = null;
@@ -212,6 +229,7 @@
           selected = null;
           hint = null;
           game = undoFreeCell(game);
+          playUndoSound();
           scheduleSave();
         }}
         disabled={game.history.length === 0}
@@ -221,6 +239,7 @@
       <button type="button" class="btn btn-sm btn-primary" onclick={startNewGame}>
         {t("game.newGame")}
       </button>
+      <GameToolbarControls />
     </div>
   </div>
 
@@ -319,7 +338,7 @@
                 class="playing-card stacked-card {getSuitColor(card.suit)}"
                 class:selected={isSelected({ zone: "cascade", pile: colIdx, index: cardIdx })}
                 class:hint-source={isHintSource({ zone: "cascade", pile: colIdx, index: cardIdx })}
-                style="top: {cardIdx * 26}px; z-index: {cardIdx + 1};"
+                style="top: calc({cardIdx} * var(--card-step, 26px)); z-index: {cardIdx + 1};"
                 draggable={movable}
                 ondragstart={(e) => movable && handleDragStart(e, { zone: "cascade", pile: colIdx, index: cardIdx })}
                 onclick={(e) => {

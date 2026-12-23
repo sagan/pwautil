@@ -566,6 +566,17 @@ const PST_K = [
   [20, 30, 10, 0, 0, 10, 30, 20],
 ];
 
+const PST_K_END = [
+  [-50, -30, -30, -30, -30, -30, -30, -50],
+  [-30, -10, 0, 0, 0, 0, -10, -30],
+  [-30, 0, 20, 30, 30, 20, 0, -30],
+  [-30, 0, 30, 40, 40, 30, 0, -30],
+  [-30, 0, 30, 40, 40, 30, 0, -30],
+  [-30, 0, 20, 30, 30, 20, 0, -30],
+  [-30, -20, 0, 0, 0, 0, -20, -30],
+  [-50, -30, -30, -30, -30, -30, -30, -50],
+];
+
 const PST_MAP: Record<ChessPieceType, number[][]> = {
   p: PST_P,
   n: PST_N,
@@ -575,28 +586,161 @@ const PST_MAP: Record<ChessPieceType, number[][]> = {
   k: PST_K,
 };
 
+function serializeChessSnap(snap: ChessSnapshot): string {
+  let s = `${snap.turn}|${snap.castling.wK ? 1 : 0}${snap.castling.wQ ? 1 : 0}${snap.castling.bK ? 1 : 0}${snap.castling.bQ ? 1 : 0}|${snap.enPassant ? `${snap.enPassant[0]}${snap.enPassant[1]}` : "-"}|`;
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const p = snap.board[r][c];
+      s += p ? (p.color === "w" ? p.type.toUpperCase() : p.type) : ".";
+    }
+  }
+  return s;
+}
+
+function chessMoveKey(m: ChessMove): string {
+  return `${m.from[0]}${m.from[1]}${m.to[0]}${m.to[1]}${m.promotion ?? ""}`;
+}
+
 function evaluateBoard(board: (ChessPiece | null)[][], sideToMove: ChessColor): number {
   let score = 0;
+  let nonPawnMaterial = 0;
+  let wBishops = 0;
+  let bBishops = 0;
+  const wPawnFiles = new Uint8Array(8);
+  const bPawnFiles = new Uint8Array(8);
+  let wKingPos: [number, number] | null = null;
+  let bKingPos: [number, number] | null = null;
+
   for (let r = 0; r < 8; r++) {
     for (let c = 0; c < 8; c++) {
       const p = board[r][c];
       if (!p) continue;
-      const pstRow = p.color === "w" ? r : 7 - r;
-      const val = PIECE_VALUE[p.type] + PST_MAP[p.type][pstRow][c];
-      score += p.color === "w" ? val : -val;
+      if (p.type === "p") {
+        if (p.color === "w") wPawnFiles[c]++;
+        else bPawnFiles[c]++;
+      } else if (p.type === "k") {
+        if (p.color === "w") wKingPos = [r, c];
+        else bKingPos = [r, c];
+      } else {
+        nonPawnMaterial += PIECE_VALUE[p.type];
+        if (p.type === "b") {
+          if (p.color === "w") wBishops++;
+          else bBishops++;
+        }
+      }
+      if (p.type !== "k") {
+        const pstRow = p.color === "w" ? r : 7 - r;
+        const val = PIECE_VALUE[p.type] + PST_MAP[p.type][pstRow][c];
+        score += p.color === "w" ? val : -val;
+      }
     }
   }
+
+  // Tapered King PST (endgame when total non-pawn material <= 2600)
+  const endgameWeight = Math.max(0, Math.min(1, (3600 - nonPawnMaterial) / 2400));
+  if (wKingPos) {
+    const [r, c] = wKingPos;
+    const kVal = PIECE_VALUE.k + PST_K[r][c] * (1 - endgameWeight) + PST_K_END[r][c] * endgameWeight;
+    score += kVal;
+  }
+  if (bKingPos) {
+    const [r, c] = bKingPos;
+    const rr = 7 - r;
+    const kVal = PIECE_VALUE.k + PST_K[rr][c] * (1 - endgameWeight) + PST_K_END[rr][c] * endgameWeight;
+    score -= kVal;
+  }
+
+  // Bishop pair
+  if (wBishops >= 2) score += 35;
+  if (bBishops >= 2) score -= 35;
+
+  // Pawn structure (doubled pawns, passed pawns) & Rook open files
+  for (let c = 0; c < 8; c++) {
+    if (wPawnFiles[c] > 1) score -= (wPawnFiles[c] - 1) * 14;
+    if (bPawnFiles[c] > 1) score += (bPawnFiles[c] - 1) * 14;
+  }
+
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const p = board[r][c];
+      if (!p) continue;
+      if (p.type === "r") {
+        if (p.color === "w") {
+          if (wPawnFiles[c] === 0) score += bPawnFiles[c] === 0 ? 22 : 12;
+        } else {
+          if (bPawnFiles[c] === 0) score -= wPawnFiles[c] === 0 ? 22 : 12;
+        }
+      } else if (p.type === "p") {
+        // Passed pawn check
+        let passed = true;
+        if (p.color === "w") {
+          for (let rr = r - 1; rr >= 1 && passed; rr--) {
+            for (let dc = -1; dc <= 1; dc++) {
+              const nc = c + dc;
+              if (nc >= 0 && nc < 8 && board[rr][nc]?.type === "p" && board[rr][nc]?.color === "b") {
+                passed = false;
+                break;
+              }
+            }
+          }
+          if (passed) score += (7 - r) * 12;
+        } else {
+          for (let rr = r + 1; rr <= 6 && passed; rr++) {
+            for (let dc = -1; dc <= 1; dc++) {
+              const nc = c + dc;
+              if (nc >= 0 && nc < 8 && board[rr][nc]?.type === "p" && board[rr][nc]?.color === "w") {
+                passed = false;
+                break;
+              }
+            }
+          }
+          if (passed) score -= r * 12;
+        }
+      }
+    }
+  }
+
   return sideToMove === "w" ? score : -score;
 }
 
-function scoreMoveOrder(snap: ChessSnapshot, move: ChessMove): number {
+interface ChessTTEntry {
+  depth: number;
+  score: number;
+  flag: 0 | 1 | 2; // 0=EXACT, 1=LOWER, 2=UPPER
+  bestKey?: string;
+}
+
+interface ChessSearchCtx {
+  deadline: number;
+  aborted: boolean;
+  nodes: number;
+  tt: Map<string, ChessTTEntry>;
+  killers: (string | undefined)[];
+  history: Int32Array;
+}
+
+function scoreMoveOrder(
+  snap: ChessSnapshot,
+  move: ChessMove,
+  ttBest?: string,
+  killer?: string,
+  history?: Int32Array,
+): number {
+  const mk = chessMoveKey(move);
+  if (ttBest && mk === ttBest) return 1_000_000;
+
   let s = 0;
   if (move.captured) {
     const attacker = snap.board[move.from[0]][move.from[1]]?.type ?? "p";
-    s += 10 * PIECE_VALUE[move.captured] - PIECE_VALUE[attacker];
+    s += 100_000 + 10 * PIECE_VALUE[move.captured] - PIECE_VALUE[attacker];
   }
-  if (move.promotion) s += PIECE_VALUE[move.promotion];
-  if (move.isCastle) s += 60;
+  if (move.promotion) s += 80_000 + PIECE_VALUE[move.promotion];
+  if (killer && mk === killer) s += 50_000;
+  if (move.isCastle) s += 600;
+  if (history && !move.captured) {
+    const hIdx = (move.from[0] * 8 + move.from[1]) * 64 + (move.to[0] * 8 + move.to[1]);
+    s += Math.min(40_000, history[hIdx]);
+  }
   return s;
 }
 
@@ -605,12 +749,18 @@ function quiescence(
   alpha: number,
   beta: number,
   qDepth: number,
-  deadline: number,
+  ctx: ChessSearchCtx,
 ): number {
+  ctx.nodes++;
+  if ((ctx.nodes & 511) === 0 && Date.now() > ctx.deadline) {
+    ctx.aborted = true;
+    return 0;
+  }
+
   const standPat = evaluateBoard(snap.board, snap.turn);
   if (standPat >= beta) return beta;
   if (alpha < standPat) alpha = standPat;
-  if (qDepth <= 0 || Date.now() > deadline) return alpha;
+  if (qDepth <= 0) return alpha;
 
   const captures = getLegalMoves(snap, snap.turn)
     .filter((m) => m.captured || m.promotion)
@@ -618,7 +768,8 @@ function quiescence(
 
   for (const m of captures) {
     const next = applyMoveOnSnapshot(snap, m);
-    const score = -quiescence(next, -beta, -alpha, qDepth - 1, deadline);
+    const score = -quiescence(next, -beta, -alpha, qDepth - 1, ctx);
+    if (ctx.aborted) return 0;
     if (score >= beta) return beta;
     if (score > alpha) alpha = score;
   }
@@ -631,29 +782,93 @@ function negamax(
   alpha: number,
   beta: number,
   useQ: boolean,
-  deadline: number,
+  ply: number,
+  ctx: ChessSearchCtx,
 ): number {
+  ctx.nodes++;
+  if ((ctx.nodes & 511) === 0 && Date.now() > ctx.deadline) {
+    ctx.aborted = true;
+    return 0;
+  }
+
+  const key = serializeChessSnap(snap);
+  const alphaOrig = alpha;
+  const ttEntry = ctx.tt.get(key);
+  if (ttEntry && ttEntry.depth >= depth) {
+    if (ttEntry.flag === 0) return ttEntry.score;
+    if (ttEntry.flag === 1 && ttEntry.score > alpha) alpha = ttEntry.score;
+    else if (ttEntry.flag === 2 && ttEntry.score < beta) beta = ttEntry.score;
+    if (alpha >= beta) return ttEntry.score;
+  }
+
+  const inCheck = isKingInCheck(snap.board, snap.turn);
+  const effDepth = inCheck && depth === 0 && ply < 10 ? 1 : depth;
+
+  if (effDepth <= 0) {
+    return useQ ? quiescence(snap, alpha, beta, 5, ctx) : evaluateBoard(snap.board, snap.turn);
+  }
+
   const moves = getLegalMoves(snap, snap.turn);
   if (moves.length === 0) {
-    if (isKingInCheck(snap.board, snap.turn)) {
-      return -100000 - depth * 100;
+    if (inCheck) {
+      return -100000 + ply * 100;
     }
     return 0; // stalemate
   }
-  if (depth <= 0 || Date.now() > deadline) {
-    return useQ ? quiescence(snap, alpha, beta, 3, deadline) : evaluateBoard(snap.board, snap.turn);
-  }
 
-  moves.sort((a, b) => scoreMoveOrder(snap, b) - scoreMoveOrder(snap, a));
+  const ttBest = ttEntry?.bestKey;
+  const killer = ctx.killers[ply];
+  moves.sort(
+    (a, b) =>
+      scoreMoveOrder(snap, b, ttBest, killer, ctx.history) -
+      scoreMoveOrder(snap, a, ttBest, killer, ctx.history),
+  );
 
   let best = -Infinity;
-  for (const m of moves) {
+  let bestKey: string | undefined;
+
+  for (let i = 0; i < moves.length; i++) {
+    const m = moves[i];
     const next = applyMoveOnSnapshot(snap, m);
-    const score = -negamax(next, depth - 1, -beta, -alpha, useQ, deadline);
-    if (score > best) best = score;
+    let score: number;
+
+    if (i === 0) {
+      score = -negamax(next, effDepth - 1, -beta, -alpha, useQ, ply + 1, ctx);
+    } else {
+      // Late Move Reduction for quiet late moves
+      const canReduce = effDepth >= 3 && i >= 4 && !inCheck && !m.captured && !m.promotion;
+      const red = canReduce ? 1 : 0;
+      score = -negamax(next, effDepth - 1 - red, -alpha - 1, -alpha, useQ, ply + 1, ctx);
+      if (!ctx.aborted && score > alpha && red > 0) {
+        score = -negamax(next, effDepth - 1, -alpha - 1, -alpha, useQ, ply + 1, ctx);
+      }
+      if (!ctx.aborted && score > alpha && score < beta) {
+        score = -negamax(next, effDepth - 1, -beta, -alpha, useQ, ply + 1, ctx);
+      }
+    }
+
+    if (ctx.aborted) return 0;
+
+    if (score > best) {
+      best = score;
+      bestKey = chessMoveKey(m);
+    }
     if (score > alpha) alpha = score;
-    if (alpha >= beta) break;
+    if (alpha >= beta) {
+      if (!m.captured && !m.promotion) {
+        ctx.killers[ply] = chessMoveKey(m);
+        const hIdx = (m.from[0] * 8 + m.from[1]) * 64 + (m.to[0] * 8 + m.to[1]);
+        ctx.history[hIdx] += effDepth * effDepth;
+      }
+      break;
+    }
   }
+
+  if (ctx.tt.size < 90_000) {
+    const flag: 0 | 1 | 2 = best <= alphaOrig ? 2 : best >= beta ? 1 : 0;
+    ctx.tt.set(key, { depth: effDepth, score: best, flag, bestKey });
+  }
+
   return best;
 }
 
@@ -663,13 +878,22 @@ export function findBestChessMove(snap: ChessSnapshot, difficulty: ChessDifficul
   if (moves.length === 1) return moves[0];
 
   const cfg = {
-    easy: { maxDepth: 1, useQ: false, timeMs: 300, noise: 90 },
-    medium: { maxDepth: 2, useQ: true, timeMs: 700, noise: 20 },
-    hard: { maxDepth: 3, useQ: true, timeMs: 1200, noise: 0 },
-    master: { maxDepth: 4, useQ: true, timeMs: 2200, noise: 0 },
+    easy: { maxDepth: 1, useQ: false, timeMs: 250, noise: 90 },
+    medium: { maxDepth: 2, useQ: true, timeMs: 650, noise: 20 },
+    hard: { maxDepth: 4, useQ: true, timeMs: 1300, noise: 0 },
+    master: { maxDepth: 6, useQ: true, timeMs: 2200, noise: 0 },
   }[difficulty];
 
   const deadline = Date.now() + cfg.timeMs;
+  const ctx: ChessSearchCtx = {
+    deadline,
+    aborted: false,
+    nodes: 0,
+    tt: new Map(),
+    killers: new Array(32).fill(undefined),
+    history: new Int32Array(64 * 64),
+  };
+
   moves.sort((a, b) => scoreMoveOrder(snap, b) - scoreMoveOrder(snap, a));
 
   let bestMove = moves[0];
@@ -677,27 +901,37 @@ export function findBestChessMove(snap: ChessSnapshot, difficulty: ChessDifficul
 
   for (let depth = 1; depth <= cfg.maxDepth; depth++) {
     if (depth > 1 && Date.now() > deadline) break;
+    ctx.aborted = false;
+
     let alpha = -Infinity;
     const beta = Infinity;
     const currentScored: { move: ChessMove; score: number }[] = [];
-    let completed = true;
 
-    for (const m of moves) {
+    for (let i = 0; i < moves.length; i++) {
+      const m = moves[i];
       if (depth > 1 && Date.now() > deadline) {
-        completed = false;
+        ctx.aborted = true;
         break;
       }
       const next = applyMoveOnSnapshot(snap, m);
-      const score = -negamax(next, depth - 1, -beta, -alpha, cfg.useQ, deadline);
+      let score: number;
+      if (i === 0) {
+        score = -negamax(next, depth - 1, -beta, -alpha, cfg.useQ, 1, ctx);
+      } else {
+        score = -negamax(next, depth - 1, -alpha - 1, -alpha, cfg.useQ, 1, ctx);
+        if (!ctx.aborted && score > alpha && score < beta) {
+          score = -negamax(next, depth - 1, -beta, -alpha, cfg.useQ, 1, ctx);
+        }
+      }
+      if (ctx.aborted) break;
       currentScored.push({ move: m, score });
       if (score > alpha) alpha = score;
     }
 
-    if (completed && currentScored.length > 0) {
+    if (!ctx.aborted && currentScored.length > 0) {
       currentScored.sort((a, b) => b.score - a.score);
       scoredMoves = currentScored;
       bestMove = currentScored[0].move;
-      // Reorder root moves for next iteration
       moves.splice(0, moves.length, ...currentScored.map((x) => x.move));
       if (currentScored[0].score > 90000) break; // forced mate found
     }

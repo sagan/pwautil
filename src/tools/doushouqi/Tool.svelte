@@ -5,6 +5,16 @@
     persistGameSession,
     startNewGameSessionId,
   } from "../../lib/games/game-session";
+  import GameToolbarControls from "../../lib/games/GameToolbarControls.svelte";
+  import {
+    playCaptureSound,
+    playDrawSound,
+    playLoseSound,
+    playPieceSound,
+    playSelectSound,
+    playUndoSound,
+    playWinSound,
+  } from "../../lib/games/sound.svelte";
   import { t } from "../../lib/i18n/i18n.svelte";
   import {
     COLS,
@@ -107,6 +117,19 @@
     aiThinking = false;
   }
 
+  function playDoushouqiMoveSound(move: DoushouqiMove, next: DoushouqiState) {
+    if (next.status === "win") {
+      if (next.mode === "ai" && next.winner !== next.playerSide) playLoseSound();
+      else playWinSound();
+    } else if (next.status === "draw") {
+      playDrawSound();
+    } else if (move.captured !== undefined) {
+      playCaptureSound();
+    } else {
+      playPieceSound();
+    }
+  }
+
   function maybeTriggerAi() {
     cancelAi();
     if (game.mode !== "ai" || game.status !== "playing") return;
@@ -119,7 +142,9 @@
       aiThinking = false;
       aiTimer = null;
       if (best) {
-        game = makeDoushouqiMove(game, best);
+        const next = makeDoushouqiMove(game, best);
+        game = next;
+        playDoushouqiMoveSound(best, next);
         scheduleSave(game.status !== "playing");
       }
     }, 80);
@@ -147,8 +172,10 @@
     if (selected) {
       const move = targetMap.get(`${r},${c}`);
       if (move) {
-        game = makeDoushouqiMove(game, move);
+        const next = makeDoushouqiMove(game, move);
+        game = next;
         selected = null;
+        playDoushouqiMoveSound(move, next);
         scheduleSave(game.status !== "playing");
         maybeTriggerAi();
         return;
@@ -161,6 +188,7 @@
         selected = null;
       } else {
         selected = [r, c];
+        playSelectSound();
       }
     } else {
       selected = null;
@@ -172,6 +200,7 @@
     selected = null;
     const steps = game.mode === "ai" && game.turn === game.playerSide && game.history.length >= 2 ? 2 : 1;
     game = undoDoushouqiMove(game, steps);
+    playUndoSound();
     scheduleSave();
   }
 
@@ -278,6 +307,7 @@
       >
         {t("game.newGame")}
       </button>
+      <GameToolbarControls />
     </div>
   </div>
 

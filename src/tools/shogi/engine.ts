@@ -805,16 +805,50 @@ function evaluateShogi(
   side: ShogiSide,
 ): number {
   let score = 0;
+  let sKing: [number, number] | null = null;
+  let gKing: [number, number] | null = null;
 
   for (let r = 0; r < 9; r++) {
     for (let c = 0; c < 9; c++) {
       const p = board[r][c];
       if (!p) continue;
+      if (p.type === "K") {
+        if (p.side === "s") sKing = [r, c];
+        else gKing = [r, c];
+      }
       const base = p.promoted ? PROMOTED_VAL[p.type] : PIECE_VAL[p.type];
       const val = base + piecePosBonus(p, r, c);
       score += p.side === "s" ? val : -val;
     }
   }
+
+  // King safety: reward friendly Gold/Silver/promoted defenders adjacent to King, penalize enemy attackers nearby
+  const evalKingSafety = (king: [number, number] | null, owner: ShogiSide): number => {
+    if (!king) return 0;
+    const [kr, kc] = king;
+    let ks = 0;
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        if (dr === 0 && dc === 0) continue;
+        const nr = kr + dr;
+        const nc = kc + dc;
+        if (nr < 0 || nr >= 9 || nc < 0 || nc >= 9) continue;
+        const adj = board[nr][nc];
+        if (!adj) continue;
+        if (adj.side === owner) {
+          if (adj.type === "G" || adj.type === "S" || adj.promoted) ks += 26;
+          else ks += 10;
+        } else {
+          if (adj.type === "R" || adj.type === "B" || adj.promoted) ks -= 48;
+          else ks -= 22;
+        }
+      }
+    }
+    return ks;
+  };
+
+  score += evalKingSafety(sKing, "s");
+  score -= evalKingSafety(gKing, "g");
 
   for (const t of HAND_ORDER) {
     score += hands.s[t] * HAND_VAL[t];
@@ -824,17 +858,47 @@ function evaluateShogi(
   return side === "s" ? score : -score;
 }
 
-function moveOrderScore(board: (ShogiPiece | null)[][], m: ShogiMove): number {
+interface ShogiTTEntry {
+  depth: number;
+  score: number;
+  flag: 0 | 1 | 2;
+  bestKey?: string;
+}
+
+interface ShogiSearchCtx {
+  deadline: number;
+  aborted: boolean;
+  nodes: number;
+  tt: Map<string, ShogiTTEntry>;
+  killers: (string | undefined)[];
+}
+
+function shogiMoveKey(m: ShogiMove): string {
+  return m.from
+    ? `${m.from[0]}${m.from[1]}${m.to[0]}${m.to[1]}${m.promote ? 1 : 0}`
+    : `D${m.dropType}${m.to[0]}${m.to[1]}`;
+}
+
+function moveOrderScore(
+  board: (ShogiPiece | null)[][],
+  m: ShogiMove,
+  ttBest?: string,
+  killer?: string,
+): number {
+  const mk = shogiMoveKey(m);
+  if (ttBest && mk === ttBest) return 1_000_000;
+
   let s = 0;
   if (m.captured) {
     const capVal = m.capturedPromoted ? PROMOTED_VAL[m.captured] : PIECE_VAL[m.captured];
     const att = m.from ? board[m.from[0]][m.from[1]] : null;
     const attVal = att ? (att.promoted ? PROMOTED_VAL[att.type] : PIECE_VAL[att.type]) : 100;
-    s += 10 * capVal - attVal;
+    s += 100_000 + 10 * capVal - attVal;
   }
-  if (m.promote) s += 320;
+  if (m.promote) s += 40_000;
+  if (killer && mk === killer) s += 30_000;
   if (m.from === null && m.dropType) {
-    s += Math.floor(HAND_VAL[m.dropType] / 5);
+    s += Math.floor(HAND_VAL[m.dropType] / 4);
   }
   return s;
 }
@@ -846,12 +910,18 @@ function quiesce(
   alpha: number,
   beta: number,
   qDepth: number,
-  deadline: number,
+  ctx: ShogiSearchCtx,
 ): number {
+  ctx.nodes++;
+  if ((ctx.nodes & 511) === 0 && Date.now() > ctx.deadline) {
+    ctx.aborted = true;
+    return 0;
+  }
+
   const standPat = evaluateShogi(board, hands, side);
   if (standPat >= beta) return beta;
   if (standPat > alpha) alpha = standPat;
-  if (qDepth <= 0 || Date.now() > deadline) return alpha;
+  if (qDepth <= 0) return alpha;
 
   // Only examine capturing board moves in quiescence search for speed
   const pseudo = generatePseudoBoardMoves(board, side).filter((m) => m.captured);
@@ -860,7 +930,8 @@ function quiesce(
   for (const m of pseudo) {
     const next = applyRawMove(board, hands, side, m);
     if (isKingInCheck(next.board, side)) continue;
-    const score = -quiesce(next.board, next.hands, oppSide(side), -beta, -alpha, qDepth - 1, deadline);
+    const score = -quiesce(next.board, next.hands, oppSide(side), -beta, -alpha, qDepth - 1, ctx);
+    if (ctx.aborted) return 0;
     if (score >= beta) return beta;
     if (score > alpha) alpha = score;
   }
@@ -875,28 +946,83 @@ function negamax(
   alpha: number,
   beta: number,
   useQ: boolean,
-  deadline: number,
+  ply: number,
+  ctx: ShogiSearchCtx,
 ): number {
-  if (depth <= 0 || Date.now() > deadline) {
+  ctx.nodes++;
+  if ((ctx.nodes & 511) === 0 && Date.now() > ctx.deadline) {
+    ctx.aborted = true;
+    return 0;
+  }
+
+  const key = positionKey(board, hands, side);
+  const alphaOrig = alpha;
+  const ttEntry = ctx.tt.get(key);
+  if (ttEntry && ttEntry.depth >= depth) {
+    if (ttEntry.flag === 0) return ttEntry.score;
+    if (ttEntry.flag === 1 && ttEntry.score > alpha) alpha = ttEntry.score;
+    else if (ttEntry.flag === 2 && ttEntry.score < beta) beta = ttEntry.score;
+    if (alpha >= beta) return ttEntry.score;
+  }
+
+  const inCheck = isKingInCheck(board, side);
+  const effDepth = inCheck && depth === 0 && ply < 10 ? 1 : depth;
+
+  if (effDepth <= 0) {
     return useQ
-      ? quiesce(board, hands, side, alpha, beta, 2, deadline)
+      ? quiesce(board, hands, side, alpha, beta, 4, ctx)
       : evaluateShogi(board, hands, side);
   }
 
   const moves = getLegalShogiMoves(board, hands, side);
-  if (moves.length === 0) return -50000 - depth * 100;
+  if (moves.length === 0) return -50000 + ply * 100;
 
-  moves.sort((a, b) => moveOrderScore(board, b) - moveOrderScore(board, a));
+  const ttBest = ttEntry?.bestKey;
+  const killer = ctx.killers[ply];
+  moves.sort((a, b) => moveOrderScore(board, b, ttBest, killer) - moveOrderScore(board, a, ttBest, killer));
 
   let best = -Infinity;
-  for (const m of moves) {
-    if (Date.now() > deadline) break;
+  let bestKey: string | undefined;
+
+  for (let i = 0; i < moves.length; i++) {
+    const m = moves[i];
     const next = applyRawMove(board, hands, side, m);
-    const score = -negamax(next.board, next.hands, oppSide(side), depth - 1, -beta, -alpha, useQ, deadline);
-    if (score > best) best = score;
+    let score: number;
+
+    if (i === 0) {
+      score = -negamax(next.board, next.hands, oppSide(side), effDepth - 1, -beta, -alpha, useQ, ply + 1, ctx);
+    } else {
+      // Aggressive LMR on late quiet moves & non-capturing drops to push tactical depth deeper
+      const isQuietDrop = m.from === null;
+      const canReduce = effDepth >= 3 && !inCheck && !m.captured && !m.promote && (i >= 4 || (isQuietDrop && i >= 2));
+      const red = canReduce ? (i >= 14 && effDepth >= 4 ? 2 : 1) : 0;
+      score = -negamax(next.board, next.hands, oppSide(side), effDepth - 1 - red, -alpha - 1, -alpha, useQ, ply + 1, ctx);
+      if (!ctx.aborted && score > alpha && red > 0) {
+        score = -negamax(next.board, next.hands, oppSide(side), effDepth - 1, -alpha - 1, -alpha, useQ, ply + 1, ctx);
+      }
+      if (!ctx.aborted && score > alpha && score < beta) {
+        score = -negamax(next.board, next.hands, oppSide(side), effDepth - 1, -beta, -alpha, useQ, ply + 1, ctx);
+      }
+    }
+
+    if (ctx.aborted) return 0;
+
+    if (score > best) {
+      best = score;
+      bestKey = shogiMoveKey(m);
+    }
     if (score > alpha) alpha = score;
-    if (alpha >= beta) break;
+    if (alpha >= beta) {
+      if (!m.captured && !m.promote) ctx.killers[ply] = shogiMoveKey(m);
+      break;
+    }
   }
+
+  if (ctx.tt.size < 70_000) {
+    const flag: 0 | 1 | 2 = best <= alphaOrig ? 2 : best >= beta ? 1 : 0;
+    ctx.tt.set(key, { depth: effDepth, score: best, flag, bestKey });
+  }
+
   return best === -Infinity ? evaluateShogi(board, hands, side) : best;
 }
 
@@ -911,13 +1037,21 @@ export function findBestShogiMove(
   if (moves.length === 1) return moves[0];
 
   const cfg = {
-    easy: { maxDepth: 1, useQ: false, timeMs: 300, noise: 110 },
-    medium: { maxDepth: 2, useQ: true, timeMs: 800, noise: 25 },
-    hard: { maxDepth: 3, useQ: true, timeMs: 1500, noise: 0 },
-    master: { maxDepth: 4, useQ: true, timeMs: 2400, noise: 0 },
+    easy: { maxDepth: 1, useQ: false, timeMs: 250, noise: 110 },
+    medium: { maxDepth: 2, useQ: true, timeMs: 700, noise: 25 },
+    hard: { maxDepth: 4, useQ: true, timeMs: 1400, noise: 0 },
+    master: { maxDepth: 6, useQ: true, timeMs: 2400, noise: 0 },
   }[difficulty];
 
   const deadline = Date.now() + cfg.timeMs;
+  const ctx: ShogiSearchCtx = {
+    deadline,
+    aborted: false,
+    nodes: 0,
+    tt: new Map(),
+    killers: new Array(32).fill(undefined),
+  };
+
   moves.sort((a, b) => moveOrderScore(board, b) - moveOrderScore(board, a));
 
   let bestMove = moves[0];
@@ -925,23 +1059,34 @@ export function findBestShogiMove(
 
   for (let d = 1; d <= cfg.maxDepth; d++) {
     if (d > 1 && Date.now() > deadline) break;
+    ctx.aborted = false;
+
     let alpha = -Infinity;
     const beta = Infinity;
     const curr: { move: ShogiMove; score: number }[] = [];
-    let completed = true;
 
-    for (const m of moves) {
+    for (let i = 0; i < moves.length; i++) {
+      const m = moves[i];
       if (d > 1 && Date.now() > deadline) {
-        completed = false;
+        ctx.aborted = true;
         break;
       }
       const next = applyRawMove(board, hands, side, m);
-      const score = -negamax(next.board, next.hands, oppSide(side), d - 1, -beta, -alpha, cfg.useQ, deadline);
+      let score: number;
+      if (i === 0) {
+        score = -negamax(next.board, next.hands, oppSide(side), d - 1, -beta, -alpha, cfg.useQ, 1, ctx);
+      } else {
+        score = -negamax(next.board, next.hands, oppSide(side), d - 1, -alpha - 1, -alpha, cfg.useQ, 1, ctx);
+        if (!ctx.aborted && score > alpha && score < beta) {
+          score = -negamax(next.board, next.hands, oppSide(side), d - 1, -beta, -alpha, cfg.useQ, 1, ctx);
+        }
+      }
+      if (ctx.aborted) break;
       curr.push({ move: m, score });
       if (score > alpha) alpha = score;
     }
 
-    if (completed && curr.length > 0) {
+    if (!ctx.aborted && curr.length > 0) {
       curr.sort((a, b) => b.score - a.score);
       scored = curr;
       bestMove = curr[0].move;

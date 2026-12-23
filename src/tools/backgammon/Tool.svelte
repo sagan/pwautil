@@ -5,6 +5,17 @@
     persistGameSession,
     startNewGameSessionId,
   } from "../../lib/games/game-session";
+  import GameToolbarControls from "../../lib/games/GameToolbarControls.svelte";
+  import {
+    playCaptureSound,
+    playClearSound,
+    playDiceSound,
+    playLoseSound,
+    playPieceSound,
+    playSelectSound,
+    playUndoSound,
+    playWinSound,
+  } from "../../lib/games/sound.svelte";
   import { t } from "../../lib/i18n/i18n.svelte";
   import {
     applyBackgammonSteps,
@@ -158,6 +169,19 @@
     }
   }
 
+  function playBackgammonStepSound(steps: BackgammonStep[], next: BackgammonState) {
+    if (next.phase === "finished") {
+      if (next.mode === "ai" && next.winner !== next.playerColor) playLoseSound();
+      else playWinSound();
+    } else if (steps.some((s) => s.hit)) {
+      playCaptureSound();
+    } else if (steps.some((s) => s.to === "off")) {
+      playClearSound();
+    } else {
+      playPieceSound();
+    }
+  }
+
   function maybeTriggerAi() {
     cancelAi();
     if (game.mode !== "ai" || game.phase === "finished") return;
@@ -168,6 +192,7 @@
     const runAiTurn = () => {
       if (game.phase === "rolling") {
         game = rollDice(game);
+        playDiceSound();
         scheduleSave();
         if (game.phase !== "moving" || game.turn === game.playerColor) {
           // AI had no legal moves and passed
@@ -203,6 +228,7 @@
           const next = applyBackgammonSteps(game, [bestSteps[idx]]);
           if (next) {
             game = next;
+            playBackgammonStepSound([bestSteps[idx]], next);
             scheduleSave(game.phase === "finished");
           }
 
@@ -246,6 +272,7 @@
     if (aiThinking || !isHumanTurn || game.phase !== "rolling") return;
     hintStep = null;
     game = rollDice(game);
+    playDiceSound();
     scheduleSave();
     autoSelectIfForced();
     if (game.phase !== "finished" && game.mode === "ai" && game.turn !== game.playerColor) {
@@ -258,6 +285,7 @@
     if (!next) return;
     game = next;
     hintStep = null;
+    playBackgammonStepSound(opt.steps, next);
     scheduleSave(game.phase === "finished");
     autoSelectIfForced();
     maybeTriggerAi();
@@ -285,6 +313,7 @@
         }
       } else {
         selectedFrom = idx;
+        playSelectSound();
       }
     } else {
       selectedFrom = null;
@@ -327,6 +356,7 @@
     } else {
       game = undoBackgammon(game, 1);
     }
+    playUndoSound();
     scheduleSave();
     autoSelectIfForced();
   }
@@ -441,6 +471,7 @@
       >
         {t("game.newGame")}
       </button>
+      <GameToolbarControls />
     </div>
   </div>
 

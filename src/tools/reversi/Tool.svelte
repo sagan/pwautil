@@ -5,6 +5,15 @@
     persistGameSession,
     startNewGameSessionId,
   } from "../../lib/games/game-session";
+  import GameToolbarControls from "../../lib/games/GameToolbarControls.svelte";
+  import {
+    playDrawSound,
+    playFlipSound,
+    playLoseSound,
+    playStoneSound,
+    playUndoSound,
+    playWinSound,
+  } from "../../lib/games/sound.svelte";
   import { t } from "../../lib/i18n/i18n.svelte";
   import {
     countDiscs,
@@ -96,6 +105,13 @@
         if (next) {
           game = next;
           hintCell = null;
+          if (next.status === "finished") {
+            if (next.winner === "draw") playDrawSound();
+            else if (next.mode === "ai" && next.winner !== next.playerDisc) playLoseSound();
+            else playWinSound();
+          } else {
+            playFlipSound();
+          }
           scheduleSave(game.status !== "playing");
           // If player had to pass, AI moves again
           if (game.status === "playing" && game.turn !== game.playerDisc) {
@@ -128,6 +144,13 @@
     if (!next) return;
     game = next;
     hintCell = null;
+    if (next.status === "finished") {
+      if (next.winner === "draw") playDrawSound();
+      else if (next.mode === "ai" && next.winner !== next.playerDisc) playLoseSound();
+      else playWinSound();
+    } else {
+      playStoneSound();
+    }
     scheduleSave(game.status !== "playing");
     maybeTriggerAi();
   }
@@ -137,6 +160,7 @@
     hintCell = null;
     const steps = game.mode === "ai" && game.turn === game.playerDisc && game.history.length >= 2 ? 2 : 1;
     game = undoReversiMove(game, steps);
+    playUndoSound();
     scheduleSave();
   }
 
@@ -227,6 +251,7 @@
       >
         {t("game.newGame")}
       </button>
+      <GameToolbarControls />
     </div>
   </div>
 

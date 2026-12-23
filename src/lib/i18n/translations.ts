@@ -221,6 +221,10 @@ export const translations: Record<Locale, Record<string, string>> = {
     "game.ai.medium": "AI：中等",
     "game.ai.hard": "AI：困难",
     "game.ai.master": "AI：大师",
+    "game.soundOn": "音效已开启（点击静音）",
+    "game.soundOff": "音效已关闭（点击开启）",
+    "game.fullscreen": "进入全屏",
+    "game.exitFullscreen": "退出全屏",
 
     "game.solitaire.draw1": "翻 1 张",
     "game.solitaire.draw3": "翻 3 张",
@@ -4886,6 +4890,10 @@ export const translations: Record<Locale, Record<string, string>> = {
     "game.ai.medium": "AI: Medium",
     "game.ai.hard": "AI: Hard",
     "game.ai.master": "AI: Master",
+    "game.soundOn": "Sound On (click to mute)",
+    "game.soundOff": "Sound Off (click to unmute)",
+    "game.fullscreen": "Fullscreen",
+    "game.exitFullscreen": "Exit Fullscreen",
 
     "game.solitaire.draw1": "Draw 1",
     "game.solitaire.draw3": "Draw 3",

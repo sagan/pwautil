@@ -399,23 +399,106 @@ function pieceBonus(type: XiangqiType, r: number, c: number, side: XiangqiSide):
   return 0;
 }
 
+function serializeXiangqi(board: (XiangqiPiece | null)[][], side: XiangqiSide): string {
+  let s = side;
+  for (let r = 0; r < 10; r++) {
+    for (let c = 0; c < 9; c++) {
+      const p = board[r][c];
+      s += p ? (p.side === "r" ? p.type.toUpperCase() : p.type) : ".";
+    }
+  }
+  return s;
+}
+
+function xqMoveKey(m: XiangqiMove): string {
+  return `${m.from[0]}${m.from[1]}${m.to[0]}${m.to[1]}`;
+}
+
 function evaluateXiangqi(board: (XiangqiPiece | null)[][], side: XiangqiSide): number {
   let score = 0;
+  let rAdvisors = 0;
+  let bAdvisors = 0;
+  let rElephants = 0;
+  let bElephants = 0;
+  let rRooks = 0;
+  let bRooks = 0;
+
   for (let r = 0; r < 10; r++) {
     for (let c = 0; c < 9; c++) {
       const p = board[r][c];
       if (!p) continue;
-      const val = XQ_VAL[p.type] + pieceBonus(p.type, r, c, p.side);
+      let val = XQ_VAL[p.type] + pieceBonus(p.type, r, c, p.side);
+
+      if (p.type === "a") {
+        if (p.side === "r") rAdvisors++;
+        else bAdvisors++;
+      } else if (p.type === "e") {
+        if (p.side === "r") rElephants++;
+        else bElephants++;
+      } else if (p.type === "r") {
+        if (p.side === "r") rRooks++;
+        else bRooks++;
+        // Bonus for rook vertical mobility / open file
+        let openSteps = 0;
+        for (let rr = r - 1; rr >= 0; rr--) {
+          openSteps++;
+          if (board[rr][c]) break;
+        }
+        for (let rr = r + 1; rr < 10; rr++) {
+          openSteps++;
+          if (board[rr][c]) break;
+        }
+        val += openSteps * 4;
+      } else if (p.type === "h") {
+        // Penalize blocked horse legs
+        const fwdR = p.side === "r" ? r - 1 : r + 1;
+        if (fwdR >= 0 && fwdR < 10 && board[fwdR][c]) val -= 12;
+      }
+
       score += p.side === "r" ? val : -val;
     }
   }
+
+  // Defensive synergy: full advisors + elephants protect against rooks & cannons
+  if (rAdvisors === 2 && rElephants === 2) score += 28;
+  else if (rAdvisors === 0 && bRooks > 0) score -= 45;
+  if (bAdvisors === 2 && bElephants === 2) score -= 28;
+  else if (bAdvisors === 0 && rRooks > 0) score += 45;
+
   return side === "r" ? score : -score;
 }
 
-function orderScore(board: (XiangqiPiece | null)[][], m: XiangqiMove): number {
-  if (!m.captured) return 0;
-  const att = board[m.from[0]][m.from[1]]?.type ?? "p";
-  return 10 * XQ_VAL[m.captured] - XQ_VAL[att];
+interface XqTTEntry {
+  depth: number;
+  score: number;
+  flag: 0 | 1 | 2;
+  bestKey?: string;
+}
+
+interface XqSearchCtx {
+  deadline: number;
+  aborted: boolean;
+  nodes: number;
+  tt: Map<string, XqTTEntry>;
+  killers: (string | undefined)[];
+}
+
+function orderScore(
+  board: (XiangqiPiece | null)[][],
+  m: XiangqiMove,
+  ttBest?: string,
+  killer?: string,
+): number {
+  const mk = xqMoveKey(m);
+  if (ttBest && mk === ttBest) return 1_000_000;
+  let s = 0;
+  if (m.captured) {
+    const att = board[m.from[0]][m.from[1]]?.type ?? "p";
+    s += 100_000 + 10 * XQ_VAL[m.captured] - XQ_VAL[att];
+  } else if (killer && mk === killer) {
+    s += 50_000;
+  }
+  return s;
 }
 
 function quiesce(
@@ -424,12 +507,18 @@ function quiesce(
   alpha: number,
   beta: number,
   qDepth: number,
-  deadline: number,
+  ctx: XqSearchCtx,
 ): number {
+  ctx.nodes++;
+  if ((ctx.nodes & 511) === 0 && Date.now() > ctx.deadline) {
+    ctx.aborted = true;
+    return 0;
+  }
+
   const standPat = evaluateXiangqi(board, side);
   if (standPat >= beta) return beta;
   if (standPat > alpha) alpha = standPat;
-  if (qDepth <= 0 || Date.now() > deadline) return alpha;
+  if (qDepth <= 0) return alpha;
 
   const caps = getLegalXiangqiMoves(board, side)
     .filter((m) => m.captured)
@@ -437,7 +526,8 @@ function quiesce(
 
   for (const m of caps) {
     const next = applyOnBoard(board, m);
-    const score = -quiesce(next, opp(side), -beta, -alpha, qDepth - 1, deadline);
+    const score = -quiesce(next, opp(side), -beta, -alpha, qDepth - 1, ctx);
+    if (ctx.aborted) return 0;
     if (score >= beta) return beta;
     if (score > alpha) alpha = score;
   }
@@ -451,24 +541,79 @@ function negamax(
   alpha: number,
   beta: number,
   useQ: boolean,
-  deadline: number,
+  ply: number,
+  ctx: XqSearchCtx,
 ): number {
-  const moves = getLegalXiangqiMoves(board, side);
-  if (moves.length === 0) return -50000 - depth * 100;
-  if (depth <= 0 || Date.now() > deadline) {
-    return useQ ? quiesce(board, side, alpha, beta, 2, deadline) : evaluateXiangqi(board, side);
+  ctx.nodes++;
+  if ((ctx.nodes & 511) === 0 && Date.now() > ctx.deadline) {
+    ctx.aborted = true;
+    return 0;
   }
 
-  moves.sort((a, b) => orderScore(board, b) - orderScore(board, a));
+  const key = serializeXiangqi(board, side);
+  const alphaOrig = alpha;
+  const ttEntry = ctx.tt.get(key);
+  if (ttEntry && ttEntry.depth >= depth) {
+    if (ttEntry.flag === 0) return ttEntry.score;
+    if (ttEntry.flag === 1 && ttEntry.score > alpha) alpha = ttEntry.score;
+    else if (ttEntry.flag === 2 && ttEntry.score < beta) beta = ttEntry.score;
+    if (alpha >= beta) return ttEntry.score;
+  }
+
+  const inCheck = isGeneralInCheck(board, side);
+  const effDepth = inCheck && depth === 0 && ply < 10 ? 1 : depth;
+
+  if (effDepth <= 0) {
+    return useQ ? quiesce(board, side, alpha, beta, 4, ctx) : evaluateXiangqi(board, side);
+  }
+
+  const moves = getLegalXiangqiMoves(board, side);
+  if (moves.length === 0) return -50000 + ply * 100;
+
+  const ttBest = ttEntry?.bestKey;
+  const killer = ctx.killers[ply];
+  moves.sort((a, b) => orderScore(board, b, ttBest, killer) - orderScore(board, a, ttBest, killer));
 
   let best = -Infinity;
-  for (const m of moves) {
+  let bestKey: string | undefined;
+
+  for (let i = 0; i < moves.length; i++) {
+    const m = moves[i];
     const next = applyOnBoard(board, m);
-    const score = -negamax(next, opp(side), depth - 1, -beta, -alpha, useQ, deadline);
-    if (score > best) best = score;
+    let score: number;
+
+    if (i === 0) {
+      score = -negamax(next, opp(side), effDepth - 1, -beta, -alpha, useQ, ply + 1, ctx);
+    } else {
+      const canReduce = effDepth >= 3 && i >= 5 && !inCheck && !m.captured;
+      const red = canReduce ? 1 : 0;
+      score = -negamax(next, opp(side), effDepth - 1 - red, -alpha - 1, -alpha, useQ, ply + 1, ctx);
+      if (!ctx.aborted && score > alpha && red > 0) {
+        score = -negamax(next, opp(side), effDepth - 1, -alpha - 1, -alpha, useQ, ply + 1, ctx);
+      }
+      if (!ctx.aborted && score > alpha && score < beta) {
+        score = -negamax(next, opp(side), effDepth - 1, -beta, -alpha, useQ, ply + 1, ctx);
+      }
+    }
+
+    if (ctx.aborted) return 0;
+
+    if (score > best) {
+      best = score;
+      bestKey = xqMoveKey(m);
+    }
     if (score > alpha) alpha = score;
-    if (alpha >= beta) break;
+    if (alpha >= beta) {
+      if (!m.captured) ctx.killers[ply] = xqMoveKey(m);
+      break;
+    }
   }
+
+  if (ctx.tt.size < 80_000) {
+    const flag: 0 | 1 | 2 = best <= alphaOrig ? 2 : best >= beta ? 1 : 0;
+    ctx.tt.set(key, { depth: effDepth, score: best, flag, bestKey });
+  }
+
   return best;
 }
 
@@ -482,13 +627,21 @@ export function findBestXiangqiMove(
   if (moves.length === 1) return moves[0];
 
   const cfg = {
-    easy: { maxDepth: 1, useQ: false, timeMs: 300, noise: 80 },
-    medium: { maxDepth: 2, useQ: true, timeMs: 800, noise: 20 },
-    hard: { maxDepth: 3, useQ: true, timeMs: 1500, noise: 0 },
-    master: { maxDepth: 4, useQ: true, timeMs: 2500, noise: 0 },
+    easy: { maxDepth: 1, useQ: false, timeMs: 250, noise: 80 },
+    medium: { maxDepth: 2, useQ: true, timeMs: 700, noise: 20 },
+    hard: { maxDepth: 4, useQ: true, timeMs: 1400, noise: 0 },
+    master: { maxDepth: 6, useQ: true, timeMs: 2400, noise: 0 },
   }[difficulty];
 
   const deadline = Date.now() + cfg.timeMs;
+  const ctx: XqSearchCtx = {
+    deadline,
+    aborted: false,
+    nodes: 0,
+    tt: new Map(),
+    killers: new Array(32).fill(undefined),
+  };
+
   moves.sort((a, b) => orderScore(board, b) - orderScore(board, a));
 
   let bestMove = moves[0];
@@ -496,23 +649,34 @@ export function findBestXiangqiMove(
 
   for (let d = 1; d <= cfg.maxDepth; d++) {
     if (d > 1 && Date.now() > deadline) break;
+    ctx.aborted = false;
+
     let alpha = -Infinity;
     const beta = Infinity;
     const curr: { move: XiangqiMove; score: number }[] = [];
-    let completed = true;
 
-    for (const m of moves) {
+    for (let i = 0; i < moves.length; i++) {
+      const m = moves[i];
       if (d > 1 && Date.now() > deadline) {
-        completed = false;
+        ctx.aborted = true;
         break;
       }
       const next = applyOnBoard(board, m);
-      const score = -negamax(next, opp(side), d - 1, -beta, -alpha, cfg.useQ, deadline);
+      let score: number;
+      if (i === 0) {
+        score = -negamax(next, opp(side), d - 1, -beta, -alpha, cfg.useQ, 1, ctx);
+      } else {
+        score = -negamax(next, opp(side), d - 1, -alpha - 1, -alpha, cfg.useQ, 1, ctx);
+        if (!ctx.aborted && score > alpha && score < beta) {
+          score = -negamax(next, opp(side), d - 1, -beta, -alpha, cfg.useQ, 1, ctx);
+        }
+      }
+      if (ctx.aborted) break;
       curr.push({ move: m, score });
       if (score > alpha) alpha = score;
     }
 
-    if (completed && curr.length > 0) {
+    if (!ctx.aborted && curr.length > 0) {
       curr.sort((a, b) => b.score - a.score);
       scored = curr;
       bestMove = curr[0].move;

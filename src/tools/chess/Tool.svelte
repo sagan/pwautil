@@ -5,6 +5,18 @@
     persistGameSession,
     startNewGameSessionId,
   } from "../../lib/games/game-session";
+  import GameToolbarControls from "../../lib/games/GameToolbarControls.svelte";
+  import {
+    playCaptureSound,
+    playCheckSound,
+    playDrawSound,
+    playLoseSound,
+    playPieceSound,
+    playPromoteSound,
+    playSelectSound,
+    playUndoSound,
+    playWinSound,
+  } from "../../lib/games/sound.svelte";
   import { t } from "../../lib/i18n/i18n.svelte";
   import {
     createNewChess,
@@ -93,6 +105,23 @@
     aiThinking = false;
   }
 
+  function playChessMoveSound(move: ChessMove, next: ChessState) {
+    if (next.status === "checkmate") {
+      if (next.mode === "ai" && next.winner !== next.playerColor) playLoseSound();
+      else playWinSound();
+    } else if (next.status === "stalemate" || next.status === "draw") {
+      playDrawSound();
+    } else if (next.inCheck) {
+      playCheckSound();
+    } else if (move.promotion) {
+      playPromoteSound();
+    } else if (move.captured) {
+      playCaptureSound();
+    } else {
+      playPieceSound();
+    }
+  }
+
   function maybeTriggerAi() {
     cancelAi();
     if (game.mode !== "ai" || game.status !== "playing") return;
@@ -105,7 +134,9 @@
       aiThinking = false;
       aiTimer = null;
       if (best) {
-        game = makeChessMove(game, best);
+        const next = makeChessMove(game, best);
+        game = next;
+        playChessMoveSound(best, next);
         scheduleSave(game.status !== "playing");
       }
     }, 80);
@@ -139,8 +170,10 @@
           pendingPromo = { from: selected, to: [r, c] };
           return;
         }
-        game = makeChessMove(game, candidates[0]);
+        const next = makeChessMove(game, candidates[0]);
+        game = next;
         selected = null;
+        playChessMoveSound(candidates[0], next);
         scheduleSave(game.status !== "playing");
         maybeTriggerAi();
         return;
@@ -150,7 +183,10 @@
     const p = game.board[r][c];
     if (p && p.color === game.turn) {
       if (selected && selected[0] === r && selected[1] === c) selected = null;
-      else selected = [r, c];
+      else {
+        selected = [r, c];
+        playSelectSound();
+      }
     } else {
       selected = null;
     }
@@ -169,7 +205,9 @@
     pendingPromo = null;
     selected = null;
     if (match) {
-      game = makeChessMove(game, match);
+      const next = makeChessMove(game, match);
+      game = next;
+      playChessMoveSound(match, next);
       scheduleSave(game.status !== "playing");
       maybeTriggerAi();
     }
@@ -181,6 +219,7 @@
     pendingPromo = null;
     const steps = game.mode === "ai" && game.turn === game.playerColor && game.history.length >= 2 ? 2 : 1;
     game = undoChessMove(game, steps);
+    playUndoSound();
     scheduleSave();
   }
 
@@ -268,6 +307,7 @@
       >
         {t("game.newGame")}
       </button>
+      <GameToolbarControls />
     </div>
   </div>
 

@@ -6,6 +6,14 @@
     persistGameSession,
     startNewGameSessionId,
   } from "../../lib/games/game-session";
+  import GameToolbarControls from "../../lib/games/GameToolbarControls.svelte";
+  import {
+    playClearSound,
+    playFlagSound,
+    playLoseSound,
+    playTileSound,
+    playWinSound,
+  } from "../../lib/games/sound.svelte";
   import { t } from "../../lib/i18n/i18n.svelte";
   import {
     chordReveal,
@@ -80,7 +88,10 @@
   }
 
   function handleCellClick(r: number, c: number) {
+    if (game.status === "won" || game.status === "lost") return;
     const cell = game.board[r][c];
+    const prevRevealed = game.revealedCount;
+    const prevFlagged = game.flaggedCount;
     if (cell.revealed) {
       game = chordReveal(game, r, c);
     } else if (flagMode) {
@@ -88,12 +99,20 @@
     } else {
       game = revealCell(game, r, c);
     }
+    if (game.status === "won") playWinSound();
+    else if (game.status === "lost") playLoseSound();
+    else if (game.revealedCount - prevRevealed >= 4) playClearSound();
+    else if (game.revealedCount > prevRevealed) playTileSound();
+    else if (game.flaggedCount !== prevFlagged || flagMode) playFlagSound();
     scheduleSave(game.status === "won" || game.status === "lost");
   }
 
   function handleCellContext(e: MouseEvent, r: number, c: number) {
     e.preventDefault();
+    if (game.status === "won" || game.status === "lost") return;
+    const before = game.board[r][c].mark;
     game = toggleMark(game, r, c);
+    if (game.board[r][c].mark !== before) playFlagSound();
     scheduleSave();
   }
 
@@ -163,6 +182,7 @@
       <button type="button" class="btn btn-sm btn-primary" onclick={() => startNewGame(game.preset)}>
         {t("game.newGame")}
       </button>
+      <GameToolbarControls />
     </div>
   </div>
 
@@ -206,7 +226,10 @@
     {/if}
 
     <div class="mine-grid-scroll">
-      <div class="mine-grid" style="grid-template-columns: repeat({game.cols}, 30px);">
+      <div
+        class="mine-grid"
+        style="--mine-cols: {game.cols}; --mine-rows: {game.rows}; grid-template-columns: repeat({game.cols}, var(--mine-cell, 30px));"
+      >
         {#each game.board as row, r}
           {#each row as cell, c}
             <button
@@ -356,15 +379,15 @@
   }
 
   .mine-cell {
-    width: 30px;
-    height: 30px;
+    width: var(--mine-cell, 30px);
+    height: var(--mine-cell, 30px);
     padding: 0;
     border-radius: 4px;
     border: 1px solid rgba(255, 255, 255, 0.35);
     background: linear-gradient(145deg, #cbd5e1, #94a3b8);
     color: #0f172a;
     font-weight: 800;
-    font-size: 15px;
+    font-size: calc(var(--mine-cell, 30px) * 0.5);
     display: flex;
     align-items: center;
     justify-content: center;

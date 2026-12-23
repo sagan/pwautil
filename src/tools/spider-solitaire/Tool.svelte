@@ -7,6 +7,16 @@
     persistGameSession,
     startNewGameSessionId,
   } from "../../lib/games/game-session";
+  import GameToolbarControls from "../../lib/games/GameToolbarControls.svelte";
+  import {
+    playCardDealSound,
+    playCardSound,
+    playClearSound,
+    playErrorSound,
+    playSelectSound,
+    playUndoSound,
+    playWinSound,
+  } from "../../lib/games/sound.svelte";
   import { t } from "../../lib/i18n/i18n.svelte";
   import {
     canDealSpiderStock,
@@ -80,10 +90,14 @@
     notice = "";
     hint = null;
     if (selected) {
+      const prevCompleted = game.completedSuits.length;
       const moved = moveSpiderCards(game, selected.col, selected.index, colIdx);
       if (moved) {
         game = moved;
         selected = null;
+        if (moved.won) playWinSound();
+        else if (moved.completedSuits.length > prevCompleted) playClearSound();
+        else playCardSound();
         scheduleSave(moved.won);
         return;
       }
@@ -95,6 +109,7 @@
     const col = game.tableau[colIdx];
     if (cardIdx >= 0 && cardIdx < col.length && isMovableRun(col, cardIdx)) {
       selected = { col: colIdx, index: cardIdx };
+      playSelectSound();
     } else {
       selected = null;
     }
@@ -107,13 +122,18 @@
     if (!check.ok) {
       if (check.reason === "emptyColumn") {
         notice = t("game.spider.fillEmptyFirst");
+        playErrorSound();
       }
       return;
     }
     notice = "";
+    const prevCompleted = game.completedSuits.length;
     const next = dealSpiderStock(game);
     if (next) {
       game = next;
+      if (next.won) playWinSound();
+      else if (next.completedSuits.length > prevCompleted) playClearSound();
+      else playCardDealSound();
       scheduleSave(next.won);
     }
   }
@@ -123,6 +143,7 @@
     hint = null;
     notice = "";
     game = undoSpider(game);
+    playUndoSound();
     scheduleSave();
   }
 
@@ -149,11 +170,15 @@
   function handleDrop(e: DragEvent, toCol: number) {
     e.preventDefault();
     if (dragSource) {
+      const prevCompleted = game.completedSuits.length;
       const moved = moveSpiderCards(game, dragSource.col, dragSource.index, toCol);
       if (moved) {
         game = moved;
         selected = null;
         hint = null;
+        if (moved.won) playWinSound();
+        else if (moved.completedSuits.length > prevCompleted) playClearSound();
+        else playCardSound();
         scheduleSave(moved.won);
       }
     }
@@ -222,6 +247,7 @@
       <button type="button" class="btn btn-sm btn-primary" onclick={() => startNewGame(game.suitMode)}>
         {t("game.newGame")}
       </button>
+      <GameToolbarControls />
     </div>
   </div>
 
@@ -282,16 +308,16 @@
             <div class="empty-col-slot" onclick={() => handleColumnClick(colIdx, -1)}></div>
           {:else}
             {#each col as card, cardIdx (card.id)}
-              {@const offsetTop = col
-                .slice(0, cardIdx)
-                .reduce((acc, c) => acc + (c.faceUp ? 23 : 9), 0)}
+              {@const prevCards = col.slice(0, cardIdx)}
+              {@const upCount = prevCards.filter((c) => c.faceUp).length}
+              {@const downCount = prevCards.length - upCount}
               {@const movable = card.faceUp && isMovableRun(col, cardIdx)}
               <div
                 class="spider-card {card.faceUp ? getSuitColor(card.suit) : 'face-down'}"
                 class:selected={selected?.col === colIdx && cardIdx >= selected.index}
                 class:hint-source={hint?.fromCol === colIdx && cardIdx >= hint.fromIndex}
                 class:dimmed={card.faceUp && !movable}
-                style="top: {offsetTop}px; z-index: {cardIdx + 1};"
+                style="top: calc({upCount} * var(--card-step, 23px) + {downCount} * var(--card-down-step, 9px)); z-index: {cardIdx + 1};"
                 draggable={movable}
                 ondragstart={(e) => handleDragStart(e, colIdx, cardIdx)}
                 onclick={(e) => {

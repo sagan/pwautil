@@ -6,6 +6,14 @@
     persistGameSession,
     startNewGameSessionId,
   } from "../../lib/games/game-session";
+  import GameToolbarControls from "../../lib/games/GameToolbarControls.svelte";
+  import {
+    playErrorSound,
+    playFlagSound,
+    playTileSound,
+    playUndoSound,
+    playWinSound,
+  } from "../../lib/games/sound.svelte";
   import { t } from "../../lib/i18n/i18n.svelte";
   import {
     cloneCells,
@@ -168,9 +176,12 @@
       if (digit >= 1 && digit <= 9) {
         cell.value = cell.value === digit ? 0 : digit;
         cell.notes = [];
+        if (cell.value === 0) playUndoSound();
+        else playTileSound();
       } else if (digit === 0) {
         cell.value = 0;
         cell.notes = [];
+        playUndoSound();
       }
       scheduleSave();
       return;
@@ -185,9 +196,11 @@
       } else {
         cell.notes = [...cell.notes, digit].sort((a, b) => a - b);
       }
+      playFlagSound();
     } else {
       if (digit === 0) {
         cell.value = 0;
+        playUndoSound();
       } else {
         cell.value = cell.value === digit ? 0 : digit;
         if (cell.value !== 0) {
@@ -213,6 +226,15 @@
         }
       }
       game.won = isSudokuComplete(game.cells);
+      if (game.won) {
+        playWinSound();
+      } else if (cell.value === 0) {
+        playUndoSound();
+      } else if (getConflicts(game.cells).has(`${r},${c}`)) {
+        playErrorSound();
+      } else {
+        playTileSound();
+      }
     }
 
     scheduleSave(game.won);
@@ -227,6 +249,7 @@
     pushUndo();
     cell.value = 0;
     cell.notes = [];
+    playUndoSound();
     scheduleSave();
   }
 
@@ -236,6 +259,7 @@
     game.history = game.history.slice(0, -1);
     game.cells = cloneCells(prev.cells);
     game.won = !game.customMode && isSudokuComplete(game.cells);
+    playUndoSound();
     scheduleSave();
   }
 
@@ -406,6 +430,7 @@
       <button type="button" class="btn btn-sm" onclick={handleUndo} disabled={game.history.length === 0}>
         {t("game.undo")}
       </button>
+      <GameToolbarControls />
     </div>
   </div>
 

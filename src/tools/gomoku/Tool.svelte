@@ -5,6 +5,14 @@
     persistGameSession,
     startNewGameSessionId,
   } from "../../lib/games/game-session";
+  import GameToolbarControls from "../../lib/games/GameToolbarControls.svelte";
+  import {
+    playDrawSound,
+    playLoseSound,
+    playStoneSound,
+    playUndoSound,
+    playWinSound,
+  } from "../../lib/games/sound.svelte";
   import { t } from "../../lib/i18n/i18n.svelte";
   import {
     createNewGomoku,
@@ -86,6 +94,14 @@
         if (next) {
           game = next;
           hintCell = null;
+          if (next.status === "win") {
+            if (next.mode === "ai" && next.winner !== next.playerStone) playLoseSound();
+            else playWinSound();
+          } else if (next.status === "draw") {
+            playDrawSound();
+          } else {
+            playStoneSound();
+          }
           scheduleSave(game.status !== "playing");
         }
       }
@@ -114,6 +130,13 @@
     if (!next) return;
     game = next;
     hintCell = null;
+    if (next.status === "win") {
+      playWinSound();
+    } else if (next.status === "draw") {
+      playDrawSound();
+    } else {
+      playStoneSound();
+    }
     scheduleSave(game.status !== "playing");
     maybeTriggerAi();
   }
@@ -123,6 +146,7 @@
     hintCell = null;
     const steps = game.mode === "ai" && game.turn === game.playerStone && game.moves.length >= 2 ? 2 : 1;
     game = undoGomokuMove(game, steps);
+    playUndoSound();
     scheduleSave();
   }
 
@@ -220,6 +244,7 @@
       >
         {t("game.newGame")}
       </button>
+      <GameToolbarControls />
     </div>
   </div>
 

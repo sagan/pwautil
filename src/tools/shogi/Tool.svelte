@@ -5,6 +5,18 @@
     persistGameSession,
     startNewGameSessionId,
   } from "../../lib/games/game-session";
+  import GameToolbarControls from "../../lib/games/GameToolbarControls.svelte";
+  import {
+    playCaptureSound,
+    playCheckSound,
+    playDrawSound,
+    playLoseSound,
+    playPieceSound,
+    playPromoteSound,
+    playSelectSound,
+    playUndoSound,
+    playWinSound,
+  } from "../../lib/games/sound.svelte";
   import { t } from "../../lib/i18n/i18n.svelte";
   import {
     HAND_ORDER,
@@ -115,6 +127,23 @@
     aiThinking = false;
   }
 
+  function playShogiMoveSound(move: ShogiMove, next: ShogiState) {
+    if (next.status === "win") {
+      if (next.mode === "ai" && next.winner !== next.playerSide) playLoseSound();
+      else playWinSound();
+    } else if (next.status === "draw") {
+      playDrawSound();
+    } else if (next.inCheck) {
+      playCheckSound();
+    } else if (move.promote) {
+      playPromoteSound();
+    } else if (move.captured) {
+      playCaptureSound();
+    } else {
+      playPieceSound();
+    }
+  }
+
   function maybeTriggerAi() {
     cancelAi();
     if (game.mode !== "ai" || game.status !== "playing") return;
@@ -127,7 +156,9 @@
       aiThinking = false;
       aiTimer = null;
       if (best) {
-        game = makeShogiMove(game, best);
+        const next = makeShogiMove(game, best);
+        game = next;
+        playShogiMoveSound(best, next);
         scheduleSave(game.status !== "playing");
       }
     }, 80);
@@ -152,10 +183,12 @@
   }
 
   function commitMove(move: ShogiMove) {
-    game = makeShogiMove(game, move);
+    const next = makeShogiMove(game, move);
+    game = next;
     selectedCell = null;
     selectedHand = null;
     pendingPromo = null;
+    playShogiMoveSound(move, next);
     scheduleSave(game.status !== "playing");
     maybeTriggerAi();
   }
@@ -171,6 +204,7 @@
       selectedHand = null;
     } else {
       selectedHand = type;
+      playSelectSound();
     }
   }
 
@@ -197,6 +231,7 @@
         selectedCell = null;
       } else {
         selectedCell = [r, c];
+        playSelectSound();
       }
     } else {
       selectedCell = null;
@@ -218,6 +253,7 @@
     pendingPromo = null;
     const steps = game.mode === "ai" && game.turn === game.playerSide && game.history.length >= 2 ? 2 : 1;
     game = undoShogiMove(game, steps);
+    playUndoSound();
     scheduleSave();
   }
 
@@ -329,6 +365,7 @@
       >
         {t("game.newGame")}
       </button>
+      <GameToolbarControls />
     </div>
   </div>
 

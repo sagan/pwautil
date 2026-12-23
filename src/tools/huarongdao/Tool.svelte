@@ -7,6 +7,7 @@
     persistGameSession,
     startNewGameSessionId,
   } from "../../lib/games/game-session";
+  import GameToolbarControls from "../../lib/games/GameToolbarControls.svelte";
   import { t } from "../../lib/i18n/i18n.svelte";
   import { playSlideSound, playUndoSound, playWinSound } from "./sound";
   import {
@@ -729,6 +730,7 @@
       >
         {aiSolving ? t("game.huarongdao.aiThinking") : t("game.huarongdao.aiSolve")}
       </button>
+      <GameToolbarControls showSound={false} />
     </div>
   </div>
 

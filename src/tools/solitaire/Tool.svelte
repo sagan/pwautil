@@ -7,6 +7,15 @@
     persistGameSession,
     startNewGameSessionId,
   } from "../../lib/games/game-session";
+  import GameToolbarControls from "../../lib/games/GameToolbarControls.svelte";
+  import {
+    playCardDealSound,
+    playCardSound,
+    playClearSound,
+    playSelectSound,
+    playUndoSound,
+    playWinSound,
+  } from "../../lib/games/sound.svelte";
   import { t } from "../../lib/i18n/i18n.svelte";
   import {
     canAutoComplete,
@@ -82,9 +91,14 @@
 
   function applyState(next: SolitaireState | null) {
     if (!next) return;
+    const prevFound = foundationCount(game);
+    const nextFound = foundationCount(next);
     game = next;
     selected = null;
     hint = null;
+    if (next.won) playWinSound();
+    else if (nextFound > prevFound) playClearSound();
+    else playCardSound();
     scheduleSave(next.won);
   }
 
@@ -93,6 +107,7 @@
     selected = null;
     hint = null;
     game = drawFromStock(game);
+    playCardDealSound();
     scheduleSave();
   }
 
@@ -101,6 +116,7 @@
     selected = null;
     hint = null;
     game = undoSolitaire(game);
+    playUndoSound();
     scheduleSave();
   }
 
@@ -143,6 +159,7 @@
       return;
     }
     selected = { zone: "waste" };
+    playSelectSound();
   }
 
   function handleWasteDblClick() {
@@ -188,6 +205,7 @@
       selected = null;
     } else {
       selected = { zone: "tableau", pile, index };
+      playSelectSound();
     }
   }
 
@@ -230,8 +248,11 @@
       if (next) {
         game = next;
         if (next.won) {
+          playWinSound();
           stopAutoComplete();
           scheduleSave(true);
+        } else {
+          playCardSound();
         }
       } else {
         stopAutoComplete();
@@ -320,6 +341,7 @@
       <button type="button" class="btn btn-sm btn-primary" onclick={() => startNewGame(game.drawMode)}>
         {t("game.newGame")}
       </button>
+      <GameToolbarControls />
     </div>
   </div>
 
@@ -364,7 +386,7 @@
                 class="playing-card waste-card {getSuitColor(card.suit)}"
                 class:selected={isTop && isSelectedSource({ zone: "waste" })}
                 class:hint-ring={isTop && isHintedSource({ zone: "waste" })}
-                style="left: {idx * 22}px; z-index: {idx + 1};"
+                style="left: calc({idx} * var(--waste-step, 22px)); z-index: {idx + 1};"
                 draggable={isTop}
                 ondragstart={(e) => isTop && handleDragStart(e, { zone: "waste" })}
                 onclick={() => isTop && handleWasteClick()}
@@ -433,14 +455,14 @@
             </div>
           {:else}
             {#each pile as card, cardIdx (card.id)}
-              {@const offsetTop = pile
-                .slice(0, cardIdx)
-                .reduce((acc, c) => acc + (c.faceUp ? 26 : 12), 0)}
+              {@const prevCards = pile.slice(0, cardIdx)}
+              {@const upCount = prevCards.filter((c) => c.faceUp).length}
+              {@const downCount = prevCards.length - upCount}
               <div
                 class="playing-card stacked-card {card.faceUp ? getSuitColor(card.suit) : 'face-down'}"
                 class:selected={card.faceUp && isSelectedSource({ zone: "tableau", pile: colIdx, index: cardIdx })}
                 class:hint-ring={card.faceUp && isHintedSource({ zone: "tableau", pile: colIdx, index: cardIdx })}
-                style="top: {offsetTop}px; z-index: {cardIdx + 1};"
+                style="top: calc({upCount} * var(--card-step, 26px) + {downCount} * var(--card-down-step, 12px)); z-index: {cardIdx + 1};"
                 draggable={card.faceUp}
                 ondragstart={(e) => card.faceUp && handleDragStart(e, { zone: "tableau", pile: colIdx, index: cardIdx })}
                 onclick={(e) => {

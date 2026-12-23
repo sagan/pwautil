@@ -509,6 +509,21 @@ function evaluateBoard(board: (DoushouqiPiece | null)[][], perspective: Doushouq
         val += 28;
       }
 
+      // Tactical safety: penalize Elephant adjacent to enemy Rat (unless Rat is in river),
+      // and reward Rat pressuring Elephant
+      if (p.rank === 8) {
+        for (const [dr, dc] of DIRS) {
+          const ar = r + dr;
+          const ac = c + dc;
+          if (inBounds(ar, ac)) {
+            const adj = board[ar][ac];
+            if (adj && adj.side !== p.side && adj.rank === 1 && !isRiver(ar, ac)) {
+              val -= 240;
+            }
+          }
+        }
+      }
+
       score += isRed ? val : -val;
     }
   }
@@ -544,10 +559,62 @@ interface SearchContext {
   aborted: boolean;
   nodes: number;
   tt: Map<string, { depth: number; score: number; flag: "EXACT" | "LOWER" | "UPPER"; bestKey?: string }>;
+  killers: (string | undefined)[];
 }
 
 function moveKey(m: DoushouqiMove): string {
   return `${m.from[0]}${m.from[1]}${m.to[0]}${m.to[1]}`;
+}
+
+function quiesce(
+  board: (DoushouqiPiece | null)[][],
+  side: DoushouqiSide,
+  alpha: number,
+  beta: number,
+  qDepth: number,
+  ply: number,
+  ctx: SearchContext,
+): number {
+  ctx.nodes++;
+  if ((ctx.nodes & 1023) === 0 && Date.now() >= ctx.deadline) {
+    ctx.aborted = true;
+    return 0;
+  }
+
+  const standPat = evaluateBoard(board, side);
+  if (standPat >= beta) return beta;
+  if (standPat > alpha) alpha = standPat;
+  if (qDepth <= 0) return alpha;
+
+  const enemy = oppositeSide(side);
+  const enemyDenR = side === "r" ? 0 : 8;
+  const tactical = getLegalDoushouqiMoves(board, side).filter(
+    (m) => m.captured !== undefined || (m.to[0] === enemyDenR && m.to[1] === 3),
+  );
+  if (tactical.length === 0) return alpha;
+
+  tactical.sort((a, b) => scoreMoveForOrdering(board, b, side) - scoreMoveForOrdering(board, a, side));
+
+  for (const m of tactical) {
+    if (m.to[0] === enemyDenR && m.to[1] === 3) {
+      return WIN_SCORE - ply;
+    }
+    const movingPiece = board[m.from[0]][m.from[1]];
+    const capturedPiece = board[m.to[0]][m.to[1]];
+    board[m.to[0]][m.to[1]] = movingPiece;
+    board[m.from[0]][m.from[1]] = null;
+
+    const score = -quiesce(board, enemy, -beta, -alpha, qDepth - 1, ply + 1, ctx);
+
+    board[m.from[0]][m.from[1]] = movingPiece;
+    board[m.to[0]][m.to[1]] = capturedPiece;
+
+    if (ctx.aborted) return 0;
+    if (score >= beta) return beta;
+    if (score > alpha) alpha = score;
+  }
+
+  return alpha;
 }
 
 function negamax(
@@ -560,7 +627,7 @@ function negamax(
   ctx: SearchContext,
 ): number {
   ctx.nodes++;
-  if ((ctx.nodes & 2047) === 0 && Date.now() >= ctx.deadline) {
+  if ((ctx.nodes & 1023) === 0 && Date.now() >= ctx.deadline) {
     ctx.aborted = true;
     return 0;
   }
@@ -575,33 +642,38 @@ function negamax(
     if (alpha >= beta) return ttEntry.score;
   }
 
+  if (depth <= 0) {
+    return quiesce(board, side, alpha, beta, 3, ply, ctx);
+  }
+
   const moves = getLegalDoushouqiMoves(board, side);
   if (moves.length === 0) {
     return -WIN_SCORE + ply;
   }
 
-  if (depth <= 0) {
-    return evaluateBoard(board, side);
-  }
-
   const enemy = oppositeSide(side);
   const enemyDenR = side === "r" ? 0 : 8;
 
-  // Order moves: TT best move first, then heuristic
+  // Order moves: TT best move -> killer move -> heuristic
   const ttBest = ttEntry?.bestKey;
+  const killer = ctx.killers[ply];
   moves.sort((a, b) => {
+    const ka = moveKey(a);
+    const kb = moveKey(b);
     if (ttBest) {
-      const ak = moveKey(a) === ttBest ? 1 : 0;
-      const bk = moveKey(b) === ttBest ? 1 : 0;
-      if (ak !== bk) return bk - ak;
+      if (ka === ttBest) return -1;
+      if (kb === ttBest) return 1;
     }
-    return scoreMoveForOrdering(board, b, side) - scoreMoveForOrdering(board, a, side);
+    const aScore = scoreMoveForOrdering(board, a, side) + (ka === killer ? 5000 : 0);
+    const bScore = scoreMoveForOrdering(board, b, side) + (kb === killer ? 5000 : 0);
+    return bScore - aScore;
   });
 
   let bestScore = -Infinity;
   let bestMoveKey: string | undefined;
 
-  for (const m of moves) {
+  for (let i = 0; i < moves.length; i++) {
+    const m = moves[i];
     // Immediate win by entering opponent's Den
     if (m.to[0] === enemyDenR && m.to[1] === 3) {
       return WIN_SCORE - ply;
@@ -613,7 +685,15 @@ function negamax(
     board[m.to[0]][m.to[1]] = movingPiece;
     board[m.from[0]][m.from[1]] = null;
 
-    const score = -negamax(board, enemy, depth - 1, -beta, -alpha, ply + 1, ctx);
+    let score: number;
+    if (i === 0) {
+      score = -negamax(board, enemy, depth - 1, -beta, -alpha, ply + 1, ctx);
+    } else {
+      score = -negamax(board, enemy, depth - 1, -alpha - 1, -alpha, ply + 1, ctx);
+      if (!ctx.aborted && score > alpha && score < beta) {
+        score = -negamax(board, enemy, depth - 1, -beta, -alpha, ply + 1, ctx);
+      }
+    }
 
     board[m.from[0]][m.from[1]] = movingPiece;
     board[m.to[0]][m.to[1]] = capturedPiece;
@@ -627,10 +707,13 @@ function negamax(
     if (score > alpha) {
       alpha = score;
     }
-    if (alpha >= beta) break;
+    if (alpha >= beta) {
+      if (!m.captured) ctx.killers[ply] = moveKey(m);
+      break;
+    }
   }
 
-  if (ctx.tt.size < 80000) {
+  if (ctx.tt.size < 100000) {
     let flag: "EXACT" | "LOWER" | "UPPER" = "EXACT";
     if (bestScore <= alphaOrig) flag = "UPPER";
     else if (bestScore >= beta) flag = "LOWER";
@@ -660,9 +743,9 @@ export function findBestDoushouqiMove(
 
   const config: Record<DoushouqiDifficulty, { maxDepth: number; timeMs: number; noise: number }> = {
     easy: { maxDepth: 2, timeMs: 80, noise: 160 },
-    medium: { maxDepth: 4, timeMs: 180, noise: 35 },
-    hard: { maxDepth: 5, timeMs: 420, noise: 0 },
-    master: { maxDepth: 7, timeMs: 850, noise: 0 },
+    medium: { maxDepth: 4, timeMs: 220, noise: 30 },
+    hard: { maxDepth: 6, timeMs: 550, noise: 0 },
+    master: { maxDepth: 9, timeMs: 1150, noise: 0 },
   };
   const { maxDepth, timeMs, noise } = config[difficulty];
 
@@ -672,6 +755,7 @@ export function findBestDoushouqiMove(
     aborted: false,
     nodes: 0,
     tt: new Map(),
+    killers: new Array(32).fill(undefined),
   };
 
   moves.sort((a, b) => scoreMoveForOrdering(workBoard, b, side) - scoreMoveForOrdering(workBoard, a, side));

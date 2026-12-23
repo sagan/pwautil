@@ -5,6 +5,17 @@
     persistGameSession,
     startNewGameSessionId,
   } from "../../lib/games/game-session";
+  import GameToolbarControls from "../../lib/games/GameToolbarControls.svelte";
+  import {
+    playCaptureSound,
+    playCheckSound,
+    playDrawSound,
+    playLoseSound,
+    playPieceSound,
+    playSelectSound,
+    playUndoSound,
+    playWinSound,
+  } from "../../lib/games/sound.svelte";
   import { t } from "../../lib/i18n/i18n.svelte";
   import {
     createNewXiangqi,
@@ -83,6 +94,21 @@
     aiThinking = false;
   }
 
+  function playXiangqiMoveSound(move: XiangqiMove, next: XiangqiState) {
+    if (next.status === "win") {
+      if (next.mode === "ai" && next.winner !== next.playerSide) playLoseSound();
+      else playWinSound();
+    } else if (next.status === "draw") {
+      playDrawSound();
+    } else if (next.inCheck) {
+      playCheckSound();
+    } else if (move.captured) {
+      playCaptureSound();
+    } else {
+      playPieceSound();
+    }
+  }
+
   function maybeTriggerAi() {
     cancelAi();
     if (game.mode !== "ai" || game.status !== "playing") return;
@@ -95,7 +121,9 @@
       aiThinking = false;
       aiTimer = null;
       if (best) {
-        game = makeXiangqiMove(game, best);
+        const next = makeXiangqiMove(game, best);
+        game = next;
+        playXiangqiMoveSound(best, next);
         scheduleSave(game.status !== "playing");
       }
     }, 80);
@@ -124,8 +152,10 @@
     if (selected) {
       const move = targetMap.get(`${r},${c}`);
       if (move) {
-        game = makeXiangqiMove(game, move);
+        const next = makeXiangqiMove(game, move);
+        game = next;
         selected = null;
+        playXiangqiMoveSound(move, next);
         scheduleSave(game.status !== "playing");
         maybeTriggerAi();
         return;
@@ -135,7 +165,10 @@
     const p = game.board[r][c];
     if (p && p.side === game.turn) {
       if (selected && selected[0] === r && selected[1] === c) selected = null;
-      else selected = [r, c];
+      else {
+        selected = [r, c];
+        playSelectSound();
+      }
     } else {
       selected = null;
     }
@@ -146,6 +179,7 @@
     selected = null;
     const steps = game.mode === "ai" && game.turn === game.playerSide && game.history.length >= 2 ? 2 : 1;
     game = undoXiangqiMove(game, steps);
+    playUndoSound();
     scheduleSave();
   }
 
@@ -245,6 +279,7 @@
       >
         {t("game.newGame")}
       </button>
+      <GameToolbarControls />
     </div>
   </div>
 
