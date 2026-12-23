@@ -80,6 +80,7 @@ Try it at https://pwautil.sagan.me/ .
 - **Image Compressor & Converter** (`image-tools`) — Local Canvas-based image compression, cropping, resizing, rotation/flipping, format conversion, and before/after comparison.
 - **Image Editor** (`image-editor`) — Full-featured pure-JS image editor powered by Jimp & WASM codecs (WebP, AVIF, JXL, JP2, SVG) with multi-layer compositing, blend modes, brushes, color grading, and filters.
 - **SVG Editor** (`svg-editor`) — Integrated `svgedit` vector graphics editor with paths, shapes, layers, text, source editing, and automatic local saving.
+- **Whiteboard** (`whiteboard`) — Hand-drawn virtual whiteboard powered by `roughjs` and `perfect-freehand`, supporting mouse/keyboard/touch gestures, auto-save with history, and PNG/SVG export & copy.
 - **Mermaid** (`mermaid`) — Visual Mermaid diagram editor with live preview, pan/zoom, JSON config, hand-drawn mode, SVG/PNG/Markdown export, `beautiful-mermaid` themes & ASCII/Unicode output, and auto-save.
 - **Media Processor** (`media-tools`) — Local video/audio format conversion, audio extraction, range trimming, and segment splitting powered by `ffmpeg.wasm` with on-demand WASM download and browser caching.
 - **Audio Recorder** (`audio-recorder`) — Browser audio recorder with live waveform, pause/resume, automatic OPFS storage, history playback, and export.

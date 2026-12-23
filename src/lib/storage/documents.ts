@@ -4,6 +4,7 @@ export type DocumentToolId =
   | "markdown"
   | "rich-text-editor"
   | "svg-editor"
+  | "whiteboard"
   | "mermaid"
   | "wifi-planner"
   | "http-builder"
@@ -27,6 +28,7 @@ export const DOCUMENT_TOOL_IDS: readonly DocumentToolId[] = [
   "markdown",
   "rich-text-editor",
   "svg-editor",
+  "whiteboard",
   "mermaid",
   "wifi-planner",
   "http-builder",
