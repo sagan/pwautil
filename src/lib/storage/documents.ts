@@ -13,9 +13,13 @@ export type DocumentToolId =
   | "minesweeper"
   | "chess"
   | "xiangqi"
+  | "shogi"
+  | "doushouqi"
   | "gomoku"
   | "reversi"
-  | "sudoku";
+  | "backgammon"
+  | "sudoku"
+  | "huarongdao";
 
 export const DOCUMENT_TOOL_IDS: readonly DocumentToolId[] = [
   "word",
@@ -32,9 +36,13 @@ export const DOCUMENT_TOOL_IDS: readonly DocumentToolId[] = [
   "minesweeper",
   "chess",
   "xiangqi",
+  "shogi",
+  "doushouqi",
   "gomoku",
   "reversi",
+  "backgammon",
   "sudoku",
+  "huarongdao",
 ];
 
 export function isDocumentToolId(id: string): id is DocumentToolId {

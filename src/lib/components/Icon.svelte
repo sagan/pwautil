@@ -662,12 +662,34 @@
   {:else if name === "contrast"}
     <circle cx="12" cy="12" r="10" />
     <path d="M12 18a6 6 0 0 0 0-12v12z" fill="currentColor" />
+  {:else if name === "shogi"}
+    <polygon points="12 2.5 18.5 7 20 21 4 21 5.5 7" />
+    <line x1="9" y1="11" x2="15" y2="11" />
+    <line x1="12" y1="8.5" x2="12" y2="17" />
+    <line x1="8.5" y1="17" x2="15.5" y2="17" />
+  {:else if name === "paw"}
+    <circle cx="11" cy="4.5" r="2" />
+    <circle cx="18" cy="8" r="2" />
+    <circle cx="6" cy="8" r="2" />
+    <path d="M9 10a5 5 0 0 1 5 5v3.5a3.5 3.5 0 0 1-6.84 1.045Q6.52 17.48 4.46 16.84A3.5 3.5 0 0 1 5.5 10Z" />
+  {:else if name === "backgammon"}
+    <rect x="2.5" y="4" width="19" height="16" rx="2" />
+    <line x1="12" y1="4" x2="12" y2="20" />
+    <polygon points="4.5 4 7.5 4 6 10.5" fill="currentColor" stroke="none" />
+    <polygon points="8.5 4 11 4 9.75 10.5" />
+    <polygon points="13 20 15.5 20 14.25 13.5" />
+    <polygon points="16.5 20 19.5 20 18 13.5" fill="currentColor" stroke="none" />
   {:else if name === "sudoku"}
     <rect x="3" y="3" width="18" height="18" rx="2" />
     <line x1="9" y1="3" x2="9" y2="21" />
     <line x1="15" y1="3" x2="15" y2="21" />
     <line x1="3" y1="9" x2="21" y2="9" />
     <line x1="3" y1="15" x2="21" y2="15" />
+  {:else if name === "huarongdao"}
+    <rect x="3" y="2.5" width="18" height="19" rx="2" />
+    <rect x="7" y="4.5" width="10" height="8" rx="1" fill="currentColor" fill-opacity="0.22" />
+    <rect x="7" y="14.5" width="10" height="3.5" rx="0.8" />
+    <line x1="9" y1="21.5" x2="15" y2="21.5" stroke-width="2.5" />
   {:else}
     <circle cx="12" cy="12" r="9" />
   {/if}
