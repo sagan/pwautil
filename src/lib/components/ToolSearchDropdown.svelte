@@ -1,7 +1,13 @@
 <script lang="ts">
   import { tick } from "svelte";
   import Icon from "./Icon.svelte";
-  import { CATEGORIES, TOOLS, getCategoryById, getToolsByCategory } from "../tools/registry";
+  import {
+    CATEGORIES,
+    TOOLS,
+    getToolsByCategory,
+    type CategoryMeta,
+    type ToolMeta,
+  } from "../tools/registry";
   import { router } from "../router/router.svelte";
   import { historyStore } from "../storage/history.svelte";
   import { t } from "../i18n/i18n.svelte";
@@ -11,49 +17,79 @@
     onclose: () => void;
   }
 
+  interface CategoryGroup {
+    category: CategoryMeta;
+    tools: ToolMeta[];
+    totalCount: number;
+  }
+
   let { open, onclose }: Props = $props();
 
   let query = $state("");
-  let activeIndex = $state(0);
+  let activeIndex = $state(-1);
   let inputEl = $state<HTMLInputElement | null>(null);
   let resultsEl = $state<HTMLElement | null>(null);
 
   let trimmedQuery = $derived(query.trim());
 
-  let matchingTools = $derived.by(() => {
+  let groupedSections = $derived.by<CategoryGroup[]>(() => {
     const q = trimmedQuery.toLowerCase();
-    if (!q) return [];
-    return TOOLS.filter((tool) => {
-      const name = t(tool.nameKey).toLowerCase();
-      const desc = t(tool.descKey).toLowerCase();
-      const cat = getCategoryById(tool.category);
-      const catName = cat ? t(cat.nameKey).toLowerCase() : "";
-      return (
-        name.includes(q) ||
-        desc.includes(q) ||
-        catName.includes(q) ||
-        tool.id.includes(q) ||
-        tool.keywords.some((k) => k.toLowerCase().includes(q))
-      );
-    });
+    const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+
+    const sections: CategoryGroup[] = [];
+    for (const category of CATEGORIES) {
+      const allCatTools = getToolsByCategory(category.id);
+      if (tokens.length === 0) {
+        sections.push({ category, tools: allCatTools, totalCount: allCatTools.length });
+        continue;
+      }
+
+      const catName = t(category.nameKey).toLowerCase();
+      const matched = allCatTools.filter((tool) => {
+        const name = t(tool.nameKey).toLowerCase();
+        const desc = t(tool.descKey).toLowerCase();
+        const id = tool.id.toLowerCase();
+        return tokens.every(
+          (tok) =>
+            name.includes(tok) ||
+            desc.includes(tok) ||
+            catName.includes(tok) ||
+            id.includes(tok) ||
+            tool.keywords.some((k) => k.toLowerCase().includes(tok)),
+        );
+      });
+
+      if (matched.length > 0) {
+        sections.push({ category, tools: matched, totalCount: allCatTools.length });
+      }
+    }
+    return sections;
+  });
+
+  let visibleTools = $derived(groupedSections.flatMap((section) => section.tools));
+
+  let toolIndexMap = $derived.by(() => {
+    const map = new Map<string, number>();
+    visibleTools.forEach((tool, idx) => map.set(tool.id, idx));
+    return map;
   });
 
   $effect(() => {
     if (open) {
-      activeIndex = 0;
+      activeIndex = -1;
       tick().then(() => {
         inputEl?.focus();
         inputEl?.select();
       });
     } else {
       query = "";
-      activeIndex = 0;
+      activeIndex = -1;
     }
   });
 
   $effect(() => {
-    void matchingTools;
-    activeIndex = 0;
+    void visibleTools;
+    activeIndex = trimmedQuery && visibleTools.length > 0 ? 0 : -1;
   });
 
   function navigateTo(e: MouseEvent, path: string) {
@@ -68,6 +104,7 @@
   }
 
   function scrollActiveIntoView() {
+    if (activeIndex < 0) return;
     resultsEl?.querySelector<HTMLElement>(`[data-search-index="${activeIndex}"]`)?.scrollIntoView({ block: "nearest" });
   }
 
@@ -78,19 +115,21 @@
       onclose();
       return;
     }
-    if (!trimmedQuery || matchingTools.length === 0) return;
+    if (visibleTools.length === 0) return;
 
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      activeIndex = (activeIndex + 1) % matchingTools.length;
+      activeIndex = activeIndex < 0 ? 0 : (activeIndex + 1) % visibleTools.length;
       scrollActiveIntoView();
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      activeIndex = (activeIndex - 1 + matchingTools.length) % matchingTools.length;
+      activeIndex = activeIndex <= 0 ? visibleTools.length - 1 : activeIndex - 1;
       scrollActiveIntoView();
     } else if (e.key === "Enter") {
+      const targetIndex = activeIndex >= 0 ? activeIndex : trimmedQuery ? 0 : -1;
+      if (targetIndex < 0) return;
       e.preventDefault();
-      const tool = matchingTools[activeIndex];
+      const tool = visibleTools[targetIndex];
       if (tool) {
         selectTool(tool.id);
       }
@@ -121,19 +160,26 @@
               onkeydown={handleKeydown}
               aria-label={t("nav.searchTools")}
             />
-            {#if query}
-              <button
-                type="button"
-                class="clear-btn"
-                onclick={() => {
-                  query = "";
-                  inputEl?.focus();
-                }}
-                aria-label={t("nav.clearSearch")}
-              >
-                <Icon name="x" size={14} />
-              </button>
-            {/if}
+            <div class="search-input-actions">
+              {#if trimmedQuery}
+                <span class="search-match-count" aria-live="polite">
+                  {visibleTools.length} / {TOOLS.length}
+                </span>
+              {/if}
+              {#if query}
+                <button
+                  type="button"
+                  class="clear-btn"
+                  onclick={() => {
+                    query = "";
+                    inputEl?.focus();
+                  }}
+                  aria-label={t("nav.clearSearch")}
+                >
+                  <Icon name="x" size={14} />
+                </button>
+              {/if}
+            </div>
           </div>
           <button type="button" class="btn btn-sm btn-ghost close-btn" onclick={onclose} aria-label={t("nav.close")}>
             <Icon name="x" size={16} />
@@ -142,78 +188,57 @@
       </div>
 
       <div class="search-panel-body" bind:this={resultsEl}>
-        <div class="search-body-inner">
-          {#if trimmedQuery}
-            {#if matchingTools.length === 0}
-              <div class="search-empty">{t("nav.noResults")}</div>
-            {:else}
-              <div class="results-grid" role="listbox">
-                {#each matchingTools as tool, idx (tool.id)}
-                  {@const cat = getCategoryById(tool.category)}
-                  <a
-                    href="/tool/{tool.id}"
-                    role="option"
-                    aria-selected={idx === activeIndex}
-                    data-search-index={idx}
-                    class="result-card"
-                    class:active={idx === activeIndex}
-                    class:current={router.route.view === "tool" && router.route.toolId === tool.id}
-                    onmouseenter={() => (activeIndex = idx)}
-                    onclick={(e) => navigateTo(e, `/tool/${tool.id}`)}
-                  >
-                    <span class="rc-icon"><Icon name={tool.icon} size={17} /></span>
-                    <span class="rc-text">
-                      <span class="rc-top">
-                        <span class="rc-name">{t(tool.nameKey)}</span>
-                        {#if cat}
-                          <span class="rc-cat">{t(cat.nameKey)}</span>
-                        {/if}
-                      </span>
-                      <span class="rc-desc">{t(tool.descKey)}</span>
-                    </span>
-                  </a>
-                {/each}
-              </div>
-            {/if}
-          {:else}
-            <div class="categories-grid">
-              {#each CATEGORIES as cat (cat.id)}
-                {@const tools = getToolsByCategory(cat.id)}
-                <div class="cat-column">
-                  <a
-                    href="/category/{cat.id}"
-                    class="cat-col-header"
-                    class:active={router.route.view === "category" && router.route.categoryId === cat.id}
-                    onclick={(e) => navigateTo(e, `/category/${cat.id}`)}
-                  >
-                    <span class="cat-col-icon"><Icon name={cat.icon} size={14} /></span>
-                    <span class="cat-col-name">{t(cat.nameKey)}</span>
-                    <span class="cat-col-count">{tools.length}</span>
-                  </a>
-                  <div class="cat-col-list">
-                    {#each tools as tool (tool.id)}
-                      {@const isCurrent = router.route.view === "tool" && router.route.toolId === tool.id}
-                      {@const isFav = historyStore.isFavorite(tool.id)}
-                      <a
-                        href="/tool/{tool.id}"
-                        class="tool-row"
-                        class:active={isCurrent}
-                        title={t(tool.descKey)}
-                        onclick={(e) => navigateTo(e, `/tool/${tool.id}`)}
-                      >
-                        <span class="tr-icon"><Icon name={tool.icon} size={15} /></span>
-                        <span class="tr-name">{t(tool.nameKey)}</span>
-                        {#if isFav}
-                          <span class="tr-fav" aria-hidden="true"><Icon name="star-filled" size={12} /></span>
-                        {/if}
-                      </a>
-                    {/each}
-                  </div>
+        {#if groupedSections.length === 0}
+          <div class="search-empty">{t("nav.noResults")}</div>
+        {:else}
+          <div class="sections-list" role="listbox" aria-label={t("nav.searchTools")}>
+            {#each groupedSections as group (group.category.id)}
+              <section class="cat-section" role="group" aria-label={t(group.category.nameKey)}>
+                <a
+                  href="/category/{group.category.id}"
+                  class="cat-header"
+                  class:active={router.route.view === "category" && router.route.categoryId === group.category.id}
+                  onclick={(e) => navigateTo(e, `/category/${group.category.id}`)}
+                >
+                  <span class="cat-icon"><Icon name={group.category.icon} size={14} /></span>
+                  <span class="cat-name">{t(group.category.nameKey)}</span>
+                  <span class="cat-count">{group.tools.length}</span>
+                </a>
+
+                <div class="cat-tools-grid">
+                  {#each group.tools as tool (tool.id)}
+                    {@const idx = toolIndexMap.get(tool.id) ?? -1}
+                    {@const isCurrent = router.route.view === "tool" && router.route.toolId === tool.id}
+                    {@const isActive = idx >= 0 && idx === activeIndex}
+                    {@const isFav = historyStore.isFavorite(tool.id)}
+                    <a
+                      href="/tool/{tool.id}"
+                      role="option"
+                      aria-selected={isActive}
+                      data-search-index={idx}
+                      class="tool-tile"
+                      class:active={isActive}
+                      class:current={isCurrent}
+                      title={t(tool.descKey)}
+                      onmouseenter={() => {
+                        if (trimmedQuery || activeIndex >= 0) {
+                          activeIndex = idx;
+                        }
+                      }}
+                      onclick={(e) => navigateTo(e, `/tool/${tool.id}`)}
+                    >
+                      <span class="tt-icon"><Icon name={tool.icon} size={15} /></span>
+                      <span class="tt-name">{t(tool.nameKey)}</span>
+                      {#if isFav}
+                        <span class="tt-fav" aria-hidden="true"><Icon name="star-filled" size={12} /></span>
+                      {/if}
+                    </a>
+                  {/each}
                 </div>
-              {/each}
-            </div>
-          {/if}
-        </div>
+              </section>
+            {/each}
+          </div>
+        {/if}
       </div>
     </div>
   </div>
@@ -236,7 +261,7 @@
 
   .search-panel {
     width: 100%;
-    max-height: min(75vh, 540px);
+    max-height: min(84vh, calc(100dvh - var(--header-height) - 16px));
     background: var(--bg-elevated);
     border-bottom: 1px solid var(--border);
     box-shadow: var(--shadow-lg);
@@ -260,13 +285,12 @@
   .search-panel-top {
     flex-shrink: 0;
     border-bottom: 1px solid var(--border);
-    padding: 12px 24px;
+    padding: 10px 24px;
     background: var(--bg-elevated);
   }
 
   .search-bar-inner {
-    max-width: 1360px;
-    margin: 0 auto;
+    width: 100%;
     display: flex;
     align-items: center;
     gap: 10px;
@@ -288,12 +312,16 @@
 
   .search-field {
     width: 100%;
-    padding: 9px 36px 9px 38px;
+    padding: 8px 96px 8px 38px;
     border-radius: var(--radius-md);
     border: 1px solid var(--border-strong);
     background: var(--bg);
     font-size: 14px;
     color: var(--text);
+  }
+
+  .search-field::-webkit-search-cancel-button {
+    display: none;
   }
 
   .search-field:focus {
@@ -302,9 +330,26 @@
     box-shadow: 0 0 0 3px var(--primary-soft);
   }
 
-  .clear-btn {
+  .search-input-actions {
     position: absolute;
     right: 8px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .search-match-count {
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-muted);
+    background: var(--bg-subtle);
+    padding: 2px 7px;
+    border-radius: 999px;
+    pointer-events: none;
+    white-space: nowrap;
+  }
+
+  .clear-btn {
     width: 24px;
     height: 24px;
     border: none;
@@ -330,32 +375,34 @@
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: 16px 24px 20px;
+    padding: 6px 24px 14px;
   }
 
-  .search-body-inner {
-    max-width: 1360px;
-    margin: 0 auto;
-  }
-
-  .categories-grid {
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 16px;
-  }
-
-  .cat-column {
+  .sections-list {
+    width: 100%;
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    min-width: 0;
   }
 
-  .cat-col-header {
+  .cat-section {
+    display: grid;
+    grid-template-columns: 184px minmax(0, 1fr);
+    gap: 14px;
+    align-items: start;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .cat-section:last-child {
+    border-bottom: none;
+    padding-bottom: 2px;
+  }
+
+  .cat-header {
     display: flex;
     align-items: center;
     gap: 7px;
-    padding: 6px 8px;
+    padding: 6px 9px;
     border-radius: var(--radius-sm);
     background: var(--bg-subtle);
     font-size: 12.5px;
@@ -364,66 +411,77 @@
     transition:
       background 0.12s,
       color 0.12s;
+    min-width: 0;
   }
 
-  .cat-col-header:hover,
-  .cat-col-header.active {
+  .cat-header:hover,
+  .cat-header.active {
     background: var(--primary-soft);
     color: var(--primary);
   }
 
-  .cat-col-icon {
+  .cat-icon {
     display: inline-flex;
     color: var(--primary);
     flex-shrink: 0;
   }
 
-  .cat-col-name {
+  .cat-name {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .cat-col-count {
+  .cat-count {
     margin-left: auto;
     font-size: 11px;
     font-weight: 500;
+    font-variant-numeric: tabular-nums;
     color: var(--text-muted);
     flex-shrink: 0;
   }
 
-  .cat-col-list {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
+  .cat-tools-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: 5px 6px;
+    min-width: 0;
   }
 
-  .tool-row {
+  .tool-tile {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 6px 8px;
+    padding: 5px 8px;
     border-radius: var(--radius-sm);
+    border: 1px solid transparent;
     font-size: 13px;
     color: var(--text-secondary);
     transition:
       background 0.12s,
+      border-color 0.12s,
       color 0.12s;
     min-width: 0;
   }
 
-  .tool-row:hover {
+  .tool-tile:hover {
     background: var(--bg-subtle);
     color: var(--text);
   }
 
-  .tool-row.active {
+  .tool-tile.current {
     background: var(--primary-soft);
     color: var(--primary);
     font-weight: 600;
   }
 
-  .tr-icon {
+  .tool-tile.active {
+    background: var(--primary-soft);
+    border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
+    color: var(--primary);
+  }
+
+  .tt-icon {
     width: 24px;
     height: 24px;
     border-radius: 6px;
@@ -435,7 +493,7 @@
     flex-shrink: 0;
   }
 
-  .tr-name {
+  .tt-name {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -443,7 +501,7 @@
     min-width: 0;
   }
 
-  .tr-fav {
+  .tt-fav {
     color: var(--warning);
     display: inline-flex;
     flex-shrink: 0;
@@ -456,120 +514,81 @@
     color: var(--text-muted);
   }
 
-  .results-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-    gap: 8px;
-  }
-
-  .result-card {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    padding: 10px 12px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border);
-    background: var(--bg);
-    transition:
-      background 0.12s,
-      border-color 0.12s;
-    min-width: 0;
-  }
-
-  .result-card:hover,
-  .result-card.active {
-    background: var(--primary-soft);
-    border-color: color-mix(in srgb, var(--primary) 40%, var(--border));
-  }
-
-  .result-card.active .rc-name,
-  .result-card.current .rc-name {
-    color: var(--primary);
-  }
-
-  .rc-icon {
-    width: 32px;
-    height: 32px;
-    border-radius: 8px;
-    background: var(--primary-soft);
-    color: var(--primary);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    margin-top: 1px;
-  }
-
-  .rc-text {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-    flex: 1;
-  }
-
-  .rc-top {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-  }
-
-  .rc-name {
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--text);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .rc-cat {
-    font-size: 11px;
-    padding: 1px 6px;
-    border-radius: 999px;
-    background: var(--bg-subtle);
-    color: var(--text-muted);
-    white-space: nowrap;
-    flex-shrink: 0;
-  }
-
-  .rc-desc {
-    font-size: 12px;
-    color: var(--text-muted);
-    line-height: 1.35;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-
-  @media (max-width: 1120px) {
-    .categories-grid {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-  }
-
-  @media (max-width: 960px) {
+  @media (max-width: 860px) {
     .search-panel {
-      max-height: min(76dvh, calc(100dvh - var(--header-height) - 12px));
+      max-height: min(82dvh, calc(100dvh - var(--header-height) - 10px));
     }
+
     .search-panel-top {
       padding: 10px 14px;
     }
+
     .search-panel-body {
-      padding: 12px 14px 16px;
+      padding: 6px 14px 14px;
     }
-    .categories-grid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 12px;
+
+    .cat-section {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding: 9px 0;
+    }
+
+    .cat-tools-grid {
+      grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+      gap: 6px;
+    }
+
+    .tool-tile {
+      background: var(--bg);
+      border-color: var(--border);
+      padding: 6px 8px;
+    }
+
+    .tool-tile:hover {
+      background: var(--bg-subtle);
+      border-color: var(--border-strong);
     }
   }
 
   @media (max-width: 600px) {
-    .categories-grid {
-      grid-template-columns: 1fr;
+    .search-panel {
+      max-height: calc(100dvh - var(--header-height) - 8px);
+    }
+
+    .search-panel-top {
+      padding: 8px 12px;
+    }
+
+    .search-panel-body {
+      padding: 4px 12px 12px;
+    }
+
+    .cat-section {
+      gap: 6px;
+      padding: 8px 0;
+    }
+
+    .cat-header {
+      padding: 5px 8px;
+      font-size: 12px;
+    }
+
+    .cat-tools-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+    }
+
+    .tool-tile {
+      padding: 7px 8px;
+      gap: 6px;
+      font-size: 12.5px;
+    }
+
+    .tt-icon {
+      width: 22px;
+      height: 22px;
+      border-radius: 5px;
     }
   }
 </style>
