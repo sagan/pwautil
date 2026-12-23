@@ -672,6 +672,12 @@
     <circle cx="18" cy="8" r="2" />
     <circle cx="6" cy="8" r="2" />
     <path d="M9 10a5 5 0 0 1 5 5v3.5a3.5 3.5 0 0 1-6.84 1.045Q6.52 17.48 4.46 16.84A3.5 3.5 0 0 1 5.5 10Z" />
+  {:else if name === "checkers"}
+    <rect x="3" y="3" width="18" height="18" rx="2" />
+    <rect x="3" y="3" width="9" height="9" fill="currentColor" fill-opacity="0.18" stroke="none" />
+    <rect x="12" y="12" width="9" height="9" fill="currentColor" fill-opacity="0.18" stroke="none" />
+    <circle cx="7.5" cy="16.5" r="3.2" fill="currentColor" stroke="none" />
+    <circle cx="16.5" cy="7.5" r="3.2" />
   {:else if name === "backgammon"}
     <rect x="2.5" y="4" width="19" height="16" rx="2" />
     <line x1="12" y1="4" x2="12" y2="20" />

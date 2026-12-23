@@ -18,6 +18,7 @@ export type DocumentToolId =
   | "doushouqi"
   | "gomoku"
   | "reversi"
+  | "checkers"
   | "backgammon"
   | "sudoku"
   | "huarongdao";
@@ -42,6 +43,7 @@ export const DOCUMENT_TOOL_IDS: readonly DocumentToolId[] = [
   "doushouqi",
   "gomoku",
   "reversi",
+  "checkers",
   "backgammon",
   "sudoku",
   "huarongdao",

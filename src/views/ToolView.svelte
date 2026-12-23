@@ -406,6 +406,8 @@
   /* 2-column board game layouts expand to fill viewport */
   .game-fullscreen-stage.is-fullscreen :global(.chess-layout),
   .game-fullscreen-stage:fullscreen :global(.chess-layout),
+  .game-fullscreen-stage.is-fullscreen :global(.checkers-layout),
+  .game-fullscreen-stage:fullscreen :global(.checkers-layout),
   .game-fullscreen-stage.is-fullscreen :global(.xq-layout),
   .game-fullscreen-stage:fullscreen :global(.xq-layout),
   .game-fullscreen-stage.is-fullscreen :global(.shogi-layout),
@@ -453,6 +455,8 @@
   .game-fullscreen-stage:fullscreen :global(.reversi-board),
   .game-fullscreen-stage.is-fullscreen :global(.chess-board),
   .game-fullscreen-stage:fullscreen :global(.chess-board),
+  .game-fullscreen-stage.is-fullscreen :global(.checkers-board),
+  .game-fullscreen-stage:fullscreen :global(.checkers-board),
   .game-fullscreen-stage.is-fullscreen :global(.sudoku-grid),
   .game-fullscreen-stage:fullscreen :global(.sudoku-grid) {
     width: min(100%, calc(100dvh - 148px));
