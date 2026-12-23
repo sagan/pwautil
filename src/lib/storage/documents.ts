@@ -6,7 +6,16 @@ export type DocumentToolId =
   | "svg-editor"
   | "mermaid"
   | "wifi-planner"
-  | "http-builder";
+  | "http-builder"
+  | "solitaire"
+  | "spider-solitaire"
+  | "freecell"
+  | "minesweeper"
+  | "chess"
+  | "xiangqi"
+  | "gomoku"
+  | "reversi"
+  | "sudoku";
 
 export const DOCUMENT_TOOL_IDS: readonly DocumentToolId[] = [
   "word",
@@ -17,6 +26,15 @@ export const DOCUMENT_TOOL_IDS: readonly DocumentToolId[] = [
   "mermaid",
   "wifi-planner",
   "http-builder",
+  "solitaire",
+  "spider-solitaire",
+  "freecell",
+  "minesweeper",
+  "chess",
+  "xiangqi",
+  "gomoku",
+  "reversi",
+  "sudoku",
 ];
 
 export function isDocumentToolId(id: string): id is DocumentToolId {
