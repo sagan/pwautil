@@ -8,6 +8,7 @@ export type DocumentToolId =
   | "mermaid"
   | "wifi-planner"
   | "http-builder"
+  | "adblock-rules"
   | "solitaire"
   | "spider-solitaire"
   | "freecell"
@@ -33,6 +34,7 @@ export const DOCUMENT_TOOL_IDS: readonly DocumentToolId[] = [
   "mermaid",
   "wifi-planner",
   "http-builder",
+  "adblock-rules",
   "solitaire",
   "spider-solitaire",
   "freecell",
