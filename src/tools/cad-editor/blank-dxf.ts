@@ -1,4 +1,4 @@
-import { AcDbDatabase } from "@mlightcad/data-model";
+import { AcDbDatabase } from "./cad-engine";
 
 const FALLBACK_MINIMAL_DXF = [
   "0",

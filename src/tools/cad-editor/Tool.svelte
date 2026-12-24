@@ -3,15 +3,14 @@
   import {
     AcApDocManager,
     AcApI18n,
-    AcEdOpenMode,
-  } from "@mlightcad/cad-simple-viewer";
-  import {
+    AcApSvgConvertor,
     AcDbDatabaseConverterManager,
     AcDbFileType,
+    AcDbLibreDwgConverter,
+    AcEdOpenMode,
+    createSvgPlugin,
     type AcDbDatabase,
-  } from "@mlightcad/data-model";
-  import { AcDbLibreDwgConverter } from "@mlightcad/libredwg-converter";
-  import { AcApSvgConvertor, createSvgPlugin } from "@mlightcad/cad-svg-plugin";
+  } from "./cad-engine";
   import Icon from "../../lib/components/Icon.svelte";
   import { i18n, t } from "../../lib/i18n/i18n.svelte";
   import { router } from "../../lib/router/router.svelte";

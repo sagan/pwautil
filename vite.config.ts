@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { build as esbuildBuild } from "esbuild";
 import { defineConfig, type Plugin } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { VitePWA } from "vite-plugin-pwa";
@@ -43,7 +44,7 @@ function externalizeDocxEngine(): Plugin {
       }
       return null;
     },
-    writeBundle() {
+    async writeBundle() {
       const srcDist = path.resolve("node_modules/@superdoc/docx-engine/dist-cdn");
       const targetDir = path.resolve(outDir, relDir);
       fs.mkdirSync(targetDir, { recursive: true });
@@ -86,7 +87,7 @@ function externalizeMermaid(): Plugin {
       }
       return null;
     },
-    writeBundle() {
+    async writeBundle() {
       const srcDist = path.resolve("node_modules/mermaid/dist");
       const targetDir = path.resolve(outDir, relDir);
       const targetChunksDir = path.join(targetDir, "chunks/mermaid.esm.min");
@@ -116,6 +117,10 @@ function externalizeMermaid(): Plugin {
  * - `superdoc`'s `pdf-worker-inline-*.mjs` (1.28 MB pre-minified inline worker string)
  * - `opencc-js` (1.19 MB pre-minified dictionary ESM bundle)
  * - `jimp` (715 KB pre-minified browser ESM bundle)
+ * - `xlsx` (980 KB pre-minified standalone ESM bundle)
+ * - `mammoth/mammoth.browser` (395 KB pre-minified UMD bundle)
+ * - `docx` (1.04 MB ESM bundle, pre-bundled via native Go esbuild)
+ * - `@zxing/library` (1.44 MB across 223 files, pre-bundled via native Go esbuild)
  *
  * Emitted as `.js` files under `dist/assets/vendor-ext/` so Workbox precaches them
  * for full offline PWA support, matching the previous bundled behavior.
@@ -127,6 +132,10 @@ function externalizePrebuiltVendors(): Plugin {
   const superdocVersion = readPkgVersion("superdoc");
   const openccVersion = readPkgVersion("opencc-js");
   const jimpVersion = readPkgVersion("jimp");
+  const xlsxVersion = readPkgVersion("xlsx");
+  const mammothVersion = readPkgVersion("mammoth");
+  const docxVersion = readPkgVersion("docx");
+  const zxingVersion = readPkgVersion("@zxing/library");
 
   let elkSrcPath = "";
   let elkVersion = "latest";
@@ -148,6 +157,10 @@ function externalizePrebuiltVendors(): Plugin {
   const superdocPdfjsRelPath = `assets/vendor-ext/superdoc-pdfjs/${superdocPdfjsVersion}/pdf.min.js`;
   const openccRelPath = `assets/vendor-ext/opencc/${openccVersion}/full.js`;
   const jimpRelPath = `assets/vendor-ext/jimp/${jimpVersion}/index.js`;
+  const xlsxRelPath = `assets/vendor-ext/xlsx/${xlsxVersion}/xlsx.js`;
+  const mammothRelPath = `assets/vendor-ext/mammoth/${mammothVersion}/mammoth.browser.min.js`;
+  const docxRelPath = `assets/vendor-ext/docx/${docxVersion}/index.js`;
+  const zxingRelPath = `assets/vendor-ext/zxing/${zxingVersion}/index.js`;
 
   let outDir = "dist";
   let usedElk = false;
@@ -155,6 +168,10 @@ function externalizePrebuiltVendors(): Plugin {
   let usedSuperdocPdfjs = false;
   let usedOpencc = false;
   let usedJimp = false;
+  let usedXlsx = false;
+  let usedMammoth = false;
+  let usedDocx = false;
+  let usedZxing = false;
   let usedPrettierStandalone = false;
   const usedPrettierPlugins = new Set<string>();
   const usedSuperdocInlineWorkers = new Map<string, string>(); // srcFile -> relPath
@@ -215,9 +232,25 @@ function externalizePrebuiltVendors(): Plugin {
         usedJimp = true;
         return { id: `/${jimpRelPath}`, external: true };
       }
+      if (id === "xlsx") {
+        usedXlsx = true;
+        return { id: `/${xlsxRelPath}`, external: true };
+      }
+      if (id === "mammoth/mammoth.browser") {
+        usedMammoth = true;
+        return { id: `/${mammothRelPath}`, external: true };
+      }
+      if (id === "docx") {
+        usedDocx = true;
+        return { id: `/${docxRelPath}`, external: true };
+      }
+      if (id === "@zxing/library") {
+        usedZxing = true;
+        return { id: `/${zxingRelPath}`, external: true };
+      }
       return null;
     },
-    writeBundle() {
+    async writeBundle() {
       if (usedElk && elkSrcPath) {
         const dest = path.resolve(outDir, elkRelPath);
         fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -276,6 +309,63 @@ function externalizePrebuiltVendors(): Plugin {
         const raw = fs.readFileSync(path.resolve("node_modules/jimp/dist/browser/index.js"), "utf8");
         fs.writeFileSync(dest, raw.replace(/\n?\/\/# sourceMappingURL=[^\n]+/g, ""));
       }
+
+      if (usedXlsx) {
+        const dest = path.resolve(outDir, xlsxRelPath);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.copyFileSync(path.resolve("node_modules/xlsx/xlsx.mjs"), dest);
+      }
+
+      if (usedMammoth) {
+        const dest = path.resolve(outDir, mammothRelPath);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        const raw = fs.readFileSync(path.resolve("node_modules/mammoth/mammoth.browser.min.js"), "utf8");
+        const wrapped =
+          "const module = { exports: {} };\n" +
+          "const exports = module.exports;\n" +
+          "const define = undefined;\n" +
+          raw +
+          "\nexport default module.exports;\n";
+        fs.writeFileSync(dest, wrapped);
+      }
+
+      if (usedDocx) {
+        const dest = path.resolve(outDir, docxRelPath);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        await esbuildBuild({
+          stdin: {
+            contents: 'export * from "docx";',
+            resolveDir: process.cwd(),
+            loader: "ts",
+          },
+          outfile: dest,
+          bundle: true,
+          format: "esm",
+          platform: "browser",
+          target: "es2022",
+          minify: true,
+          logLevel: "warning",
+        });
+      }
+
+      if (usedZxing) {
+        const dest = path.resolve(outDir, zxingRelPath);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        await esbuildBuild({
+          stdin: {
+            contents: 'export * from "@zxing/library";',
+            resolveDir: process.cwd(),
+            loader: "ts",
+          },
+          outfile: dest,
+          bundle: true,
+          format: "esm",
+          platform: "browser",
+          target: "es2022",
+          minify: true,
+          logLevel: "warning",
+        });
+      }
     },
   };
 }
@@ -320,7 +410,7 @@ function runtimeAssetsManifest(): Plugin {
     configResolved(config) {
       outDir = config.build.outDir;
     },
-    writeBundle() {
+    async writeBundle() {
       const assetsDir = path.resolve(outDir, "assets");
       const archiveWasm: { url: string; sizeBytes: number }[] = [];
       const imageEditorWasm: { url: string; sizeBytes: number }[] = [];
@@ -444,7 +534,7 @@ function serveAndCopySvgEdit(): Plugin {
         fs.createReadStream(filePath).pipe(res);
       });
     },
-    writeBundle() {
+    async writeBundle() {
       const targetDir = path.resolve(outDir, relDir);
       fs.mkdirSync(targetDir, { recursive: true });
       fs.cpSync(srcDist, targetDir, {
@@ -518,7 +608,7 @@ function serveAndExternalizeAvPlayer(): Plugin {
         }
       });
     },
-    writeBundle() {
+    async writeBundle() {
       const targetDir = path.resolve(outDir, relDir);
       fs.mkdirSync(targetDir, { recursive: true });
       for (const entry of fs.readdirSync(srcDist, { withFileTypes: true })) {
@@ -582,7 +672,7 @@ function serveAndCopyCadAssets(): Plugin {
         fs.createReadStream(entry.src).pipe(res);
       });
     },
-    writeBundle() {
+    async writeBundle() {
       const targetDir = path.resolve(outDir, relDir);
       fs.mkdirSync(targetDir, { recursive: true });
       for (const [name, entry] of Object.entries(files)) {
@@ -594,10 +684,110 @@ function serveAndCopyCadAssets(): Plugin {
   };
 }
 
+/**
+ * MLightCAD (`@mlightcad/*`) pulls in `three`, `lodash-es` (640 modules),
+ * `opentype.js`, `emf-converter`, and >14 MB of JS across ~1,000 modules.
+ * Parsing and bundling all of them inside Rollup pushes peak V8 heap well
+ * above Cloudflare Workers' 2 GB Node limit (OOM).
+ *
+ * Externalize `src/tools/cad-editor/cad-engine.ts` during production builds
+ * and pre-bundle it with native Go `esbuild` (zero V8 heap overhead) into
+ * `dist/assets/cad/cad-engine-<version>.js`, which is runtime-cached by
+ * Workbox's `cad-engine` CacheFirst rule.
+ */
+function externalizeCadEngine(): Plugin {
+  const version = readPkgVersion("@mlightcad/cad-simple-viewer");
+  const entryPath = path.resolve("src/tools/cad-editor/cad-engine.ts");
+  const relPath = `assets/cad/cad-engine-${version}.js`;
+  const publicUrl = `/${relPath}`;
+  let outDir = "dist";
+  let used = false;
+
+  return {
+    name: "externalize-cad-engine",
+    apply: "build",
+    enforce: "pre",
+    configResolved(config) {
+      outDir = config.build.outDir;
+    },
+    resolveId(id, importer) {
+      if (!importer) return null;
+      if (id === entryPath) {
+        used = true;
+        return { id: publicUrl, external: "absolute" };
+      }
+      if (id.startsWith(".")) {
+        const resolved = path.resolve(path.dirname(importer), id);
+        if (resolved === entryPath || `${resolved}.ts` === entryPath) {
+          used = true;
+          return { id: publicUrl, external: "absolute" };
+        }
+      }
+      return null;
+    },
+    async writeBundle() {
+      if (!used) return;
+      const outfile = path.resolve(outDir, relPath);
+      fs.mkdirSync(path.dirname(outfile), { recursive: true });
+      await esbuildBuild({
+        entryPoints: [entryPath],
+        outfile,
+        bundle: true,
+        format: "esm",
+        platform: "browser",
+        target: "es2022",
+        minify: true,
+        logLevel: "warning",
+      });
+    },
+  };
+}
+
+let usedTransformers = false;
+
+/**
+ * Externalize `@huggingface/transformers` inside Web Worker builds (`whisper.worker.ts`)
+ * so Vite's nested worker Rollup build does not parse and re-minify the 1.3 MB
+ * `transformers.web.js` bundle while the main Rollup build is still in memory.
+ */
+function externalizeTransformers(isMainBuild = false): Plugin {
+  const version = readPkgVersion("@huggingface/transformers");
+  const relPath = `assets/vendor-ext/transformers/${version}/transformers.web.min.js`;
+  const publicUrl = `/${relPath}`;
+  let outDir = "dist";
+
+  return {
+    name: "externalize-transformers",
+    apply: "build",
+    enforce: "pre",
+    configResolved(config) {
+      outDir = config.build.outDir;
+    },
+    resolveId(id) {
+      if (id === "@huggingface/transformers") {
+        usedTransformers = true;
+        return { id: publicUrl, external: "absolute" };
+      }
+      return null;
+    },
+    writeBundle() {
+      if (!isMainBuild || !usedTransformers) return;
+      const dest = path.resolve(outDir, relPath);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.copyFileSync(
+        path.resolve("node_modules/@huggingface/transformers/dist/transformers.web.min.js"),
+        dest,
+      );
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
     externalizeDocxEngine(),
     externalizeMermaid(),
+    externalizeCadEngine(),
+    externalizeTransformers(true),
     externalizePrebuiltVendors(),
     externalizeOrtWasmAsset(),
     serveAndCopySvgEdit(),
@@ -701,7 +891,7 @@ export default defineConfig({
   ],
   worker: {
     format: "es",
-    plugins: () => [externalizeOrtWasmAsset()],
+    plugins: () => [externalizeTransformers(), externalizeOrtWasmAsset()],
   },
   optimizeDeps: {
     include: [
