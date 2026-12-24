@@ -536,6 +536,64 @@ function serveAndExternalizeAvPlayer(): Plugin {
   };
 }
 
+/**
+ * Serve MLightCAD's Web Worker scripts and LibreDWG WASM binary at `/assets/cad/`
+ * in dev mode and copy them into `dist/assets/cad/` on build.
+ */
+function serveAndCopyCadAssets(): Plugin {
+  const urlPrefix = "/assets/cad/";
+  const relDir = "assets/cad";
+  const files: Record<string, { src: string; contentType: string }> = {
+    "libredwg-parser-worker.js": {
+      src: path.resolve("node_modules/@mlightcad/libredwg-converter/dist/libredwg-parser-worker.js"),
+      contentType: "application/javascript; charset=utf-8",
+    },
+    "libredwg-web.wasm": {
+      src: path.resolve("node_modules/@mlightcad/libredwg-converter/dist/libredwg-web.wasm"),
+      contentType: "application/wasm",
+    },
+    "mtext-renderer-worker.js": {
+      src: path.resolve("node_modules/@mlightcad/cad-simple-viewer/dist/mtext-renderer-worker.js"),
+      contentType: "application/javascript; charset=utf-8",
+    },
+  };
+  let outDir = "dist";
+
+  return {
+    name: "serve-and-copy-cad-assets",
+    configResolved(config) {
+      outDir = config.build.outDir;
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const rawUrl = req.url || "";
+        const pathname = rawUrl.split("?")[0];
+        if (!pathname.startsWith(urlPrefix)) {
+          next();
+          return;
+        }
+        const relPath = decodeURIComponent(pathname.slice(urlPrefix.length));
+        const entry = files[relPath];
+        if (!entry || !fs.existsSync(entry.src)) {
+          next();
+          return;
+        }
+        res.setHeader("Content-Type", entry.contentType);
+        fs.createReadStream(entry.src).pipe(res);
+      });
+    },
+    writeBundle() {
+      const targetDir = path.resolve(outDir, relDir);
+      fs.mkdirSync(targetDir, { recursive: true });
+      for (const [name, entry] of Object.entries(files)) {
+        if (fs.existsSync(entry.src)) {
+          fs.copyFileSync(entry.src, path.join(targetDir, name));
+        }
+      }
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
     externalizeDocxEngine(),
@@ -544,6 +602,7 @@ export default defineConfig({
     externalizeOrtWasmAsset(),
     serveAndCopySvgEdit(),
     serveAndExternalizeAvPlayer(),
+    serveAndCopyCadAssets(),
     runtimeAssetsManifest(),
     svelte(),
     VitePWA({
@@ -570,7 +629,7 @@ export default defineConfig({
       workbox: {
         // Precache ALL generated JS chunks (including lazy-loaded tools), CSS, HTML, and static assets
         globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2,json}"],
-        globIgnores: ["**/docx-engine/**", "**/mermaid/**", "**/avplayer/**"],
+        globIgnores: ["**/docx-engine/**", "**/mermaid/**", "**/avplayer/**", "**/cad/**"],
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         cleanupOutdatedCaches: true,
         clientsClaim: true,
@@ -607,6 +666,17 @@ export default defineConfig({
               cacheName: "avplayer-engine",
               expiration: {
                 maxEntries: 64,
+                maxAgeSeconds: 60 * 60 * 24 * 90,
+              },
+            },
+          },
+          {
+            urlPattern: /\/assets\/cad\/.*\.(?:js|wasm)$/i,
+            handler: "CacheFirst",
+            options: {
+              cacheName: "cad-engine",
+              expiration: {
+                maxEntries: 16,
                 maxAgeSeconds: 60 * 60 * 24 * 90,
               },
             },

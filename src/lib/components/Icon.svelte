@@ -701,6 +701,17 @@
     <path d="m6.2 5.3 3.1 3.9" />
     <path d="m12.4 3.4 3.1 4" />
     <path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+  {:else if name === "compass"}
+    <circle cx="12" cy="12" r="10" />
+    <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
+  {:else if name === "file-code"}
+    <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+    <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+    <path d="m10 13-2 2 2 2" />
+    <path d="m14 17 2-2-2-2" />
+  {:else if name === "check-circle"}
+    <circle cx="12" cy="12" r="10" />
+    <path d="m9 12 2 2 4-4" />
   {:else}
     <circle cx="12" cy="12" r="9" />
   {/if}

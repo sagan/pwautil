@@ -30,6 +30,10 @@ import {
   clearAllAccessRecords,
   deleteAccessRecord,
 } from "../../tools/access/access-storage";
+import {
+  clearAllCadRecords,
+  deleteCadRecord,
+} from "../../tools/cad-editor/cad-storage";
 
 export interface HistoryEntry {
   id: string;
@@ -332,6 +336,8 @@ class HistoryStore {
       void deleteViewerSession(id);
     } else if (existing?.toolId === "access") {
       void deleteAccessRecord(id);
+    } else if (existing?.toolId === "cad-editor") {
+      void deleteCadRecord(id);
     }
 
     if (this.useFallback || !this.db) {
@@ -365,6 +371,8 @@ class HistoryStore {
         void clearAllViewerSessions();
       } else if (toolId === "access") {
         void clearAllAccessRecords();
+      } else if (toolId === "cad-editor") {
+        void clearAllCadRecords();
       }
       if (this.useFallback || !this.db) {
         this.persistFallback();
@@ -386,6 +394,7 @@ class HistoryStore {
       void clearAllMediaSessions();
       void clearAllViewerSessions();
       void clearAllAccessRecords();
+      void clearAllCadRecords();
       for (const docToolId of DOCUMENT_TOOL_IDS) {
         setLastOpenedDocId(docToolId, null);
       }
