@@ -46,6 +46,17 @@
     importGomokuBinary,
     importGomokuText,
   } from "./formats";
+  import {
+    checkRapfiCacheStatus,
+    getLoadedRapfiInfo,
+    loadRapfiEngine,
+    searchRapfiMove,
+    type GomokuAiEngineType,
+    type RapfiBackend,
+    type RapfiCacheStatus,
+    type RapfiProgress,
+    type RapfiSearchResult,
+  } from "./rapfi-ai";
 
   const TOOL_ID = "gomoku" as const;
 
@@ -54,8 +65,21 @@
   let createdAt = Date.now();
   let initialized = $state(false);
   let aiThinking = $state(false);
+  let analyzing = $state(false);
   let hintCell = $state<[number, number] | null>(null);
   let showMoveNumbers = $state(false);
+
+  // Rapfi NNUE WASM AI state
+  let aiEngine = $state<GomokuAiEngineType>("local");
+  let nnLoaded = $state(false);
+  let nnLoading = $state(false);
+  let nnBackend = $state<RapfiBackend>("wasm");
+  let nnProgress = $state<RapfiProgress | null>(null);
+  let nnError = $state<string | null>(null);
+  let cacheStatus = $state<RapfiCacheStatus | null>(null);
+  let lastEval = $state<RapfiSearchResult | null>(null);
+  let loadAbort: AbortController | null = null;
+  let aiRequestSeq = 0;
 
   // Replay & Timeline state
   let replaying = $state(false);
@@ -139,8 +163,23 @@
     return s.turn === 1 ? t("game.gomoku.blackTurn") : t("game.gomoku.whiteTurn");
   }
 
+  function formatBytes(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function formatNodes(n: number): string {
+    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+    if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+    return String(n);
+  }
+
   function buildMeta(s: GomokuState) {
-    const modeStr = s.mode === "ai" ? `AI (${t(`game.ai.${s.difficulty}`)})` : t("game.mode.pvp");
+    const modeStr =
+      s.mode === "ai"
+        ? `${aiEngine === "rapfi" && nnLoaded ? "Rapfi" : "AI"} (${t(`game.ai.${s.difficulty}`)})`
+        : t("game.mode.pvp");
     return {
       summary: `${t("tool.gomoku.name")} · ${modeStr} · ${statusSummary(s)}`,
       inputPreview: `${t("game.moves")}: ${getTotalGomokuMoves(s)}`,
@@ -161,11 +200,50 @@
   }
 
   function cancelAi() {
+    aiRequestSeq++;
     if (aiTimer) {
       clearTimeout(aiTimer);
       aiTimer = null;
     }
     aiThinking = false;
+    analyzing = false;
+  }
+
+  function cancelModelLoad() {
+    if (loadAbort) {
+      loadAbort.abort();
+      loadAbort = null;
+    }
+    nnLoading = false;
+    nnProgress = null;
+  }
+
+  async function refreshCacheStatus() {
+    cacheStatus = await checkRapfiCacheStatus();
+  }
+
+  async function handleLoadRapfi() {
+    if (nnLoading) return;
+    nnError = null;
+    nnLoading = true;
+    loadAbort = new AbortController();
+    try {
+      const info = await loadRapfiEngine((p) => {
+        nnProgress = p;
+      }, loadAbort.signal);
+      nnBackend = info.backend;
+      nnLoaded = true;
+      aiEngine = "rapfi";
+      await refreshCacheStatus();
+      maybeTriggerAi();
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === "AbortError")) {
+        nnError = err instanceof Error ? err.message : String(err);
+      }
+    } finally {
+      nnLoading = false;
+      loadAbort = null;
+    }
   }
 
   function stopReplay() {
@@ -204,8 +282,47 @@
     if (game.mode !== "ai" || game.status !== "playing") return;
     if (game.turn === game.playerStone) return;
 
+    const reqSeq = ++aiRequestSeq;
     aiThinking = true;
+
+    if (aiEngine === "rapfi" && nnLoaded) {
+      const snap = $state.snapshot(game);
+      void searchRapfiMove(snap.board, snap.turn, snap.difficulty)
+        .then((res) => {
+          if (reqSeq !== aiRequestSeq) return;
+          aiThinking = false;
+          lastEval = res;
+          const next = placeGomokuStone(game, res.move[0], res.move[1]);
+          if (next) {
+            game = next;
+            hintCell = null;
+            playGomokuMoveSound(next);
+            scheduleSave(game.status !== "playing");
+            void scrollActiveMoveIntoView();
+          }
+        })
+        .catch((err) => {
+          if (reqSeq !== aiRequestSeq) return;
+          nnError = err instanceof Error ? err.message : String(err);
+          // Graceful fallback to local engine
+          const best = findBestGomokuMove(snap.board, snap.turn, snap.difficulty);
+          aiThinking = false;
+          if (best) {
+            const next = placeGomokuStone(game, best[0], best[1]);
+            if (next) {
+              game = next;
+              hintCell = null;
+              playGomokuMoveSound(next);
+              scheduleSave(game.status !== "playing");
+              void scrollActiveMoveIntoView();
+            }
+          }
+        });
+      return;
+    }
+
     aiTimer = setTimeout(() => {
+      if (reqSeq !== aiRequestSeq) return;
       const snap = $state.snapshot(game);
       const best = findBestGomokuMove(snap.board, snap.turn, snap.difficulty);
       aiThinking = false;
@@ -231,6 +348,7 @@
     stopReplay();
     cancelAi();
     hintCell = null;
+    lastEval = null;
     const session = startNewGameSessionId(TOOL_ID);
     docId = session.docId;
     createdAt = session.createdAt;
@@ -397,9 +515,38 @@
     scheduleSave();
   }
 
+  async function handleHintOrAnalyze(deep = false) {
+    if (aiThinking || analyzing || game.status !== "playing") return;
+    const snap = $state.snapshot(game);
+
+    if (aiEngine === "rapfi" && nnLoaded) {
+      const reqSeq = ++aiRequestSeq;
+      analyzing = true;
+      nnError = null;
+      try {
+        const res = await searchRapfiMove(
+          snap.board,
+          snap.turn,
+          deep ? "master" : "hard",
+          deep ? 1800 : 700,
+        );
+        if (reqSeq !== aiRequestSeq) return;
+        hintCell = res.move;
+        lastEval = res;
+      } catch (err) {
+        if (reqSeq !== aiRequestSeq) return;
+        nnError = err instanceof Error ? err.message : String(err);
+      } finally {
+        if (reqSeq === aiRequestSeq) analyzing = false;
+      }
+      return;
+    }
+
+    hintCell = findBestGomokuMove(snap.board, snap.turn, deep ? "hard" : "medium");
+  }
+
   function handleHint() {
-    if (aiThinking || game.status !== "playing") return;
-    hintCell = findBestGomokuMove($state.snapshot(game.board), game.turn, "medium");
+    void handleHintOrAnalyze(false);
   }
 
   // ==================== SGF / RIF / RDF / POS / LIB Import & Export ====================
@@ -547,6 +694,14 @@
   }
 
   onMount(async () => {
+    const activeInfo = getLoadedRapfiInfo();
+    if (activeInfo.loaded) {
+      nnLoaded = true;
+      nnBackend = activeInfo.backend;
+      aiEngine = "rapfi";
+    }
+    void refreshCacheStatus();
+
     const loaded = await loadOrCreateGameSession(
       TOOL_ID,
       () => createNewGomoku("ai", "medium", 1),
@@ -563,6 +718,7 @@
   onDestroy(() => {
     stopReplay();
     cancelAi();
+    cancelModelLoad();
     if (toastTimer) clearTimeout(toastTimer);
     if (saveTimer) {
       clearTimeout(saveTimer);
@@ -650,6 +806,78 @@
     </div>
   </div>
 
+  <!-- Rapfi NNUE WASM AI Bar -->
+  <div class="panel nn-bar">
+    <div class="nn-left">
+      <span class="nn-badge" class:nn-active={aiEngine === "rapfi" && nnLoaded}>
+        {aiEngine === "rapfi" && nnLoaded
+          ? `Rapfi NNUE · ${nnBackend === "wasm-simd" ? "WASM SIMD" : "WASM"}`
+          : t("game.gomoku.engineLocal")}
+      </span>
+      <span class="nn-desc">
+        {#if nnLoading && nnProgress}
+          {nnProgress.phase === "initializing"
+            ? t("game.gomoku.nnInitializing")
+            : `${t("game.gomoku.nnDownloading")} ${nnProgress.currentFile} (${nnProgress.percent}% · ${formatBytes(nnProgress.loadedBytes)}/${formatBytes(nnProgress.totalBytes)})`}
+        {:else if nnLoaded}
+          {t("game.gomoku.nnReadyDesc")}
+        {:else}
+          {t("game.gomoku.nnPromoDesc")}
+        {/if}
+      </span>
+    </div>
+
+    <div class="nn-controls">
+      {#if nnLoading}
+        <button type="button" class="btn btn-sm" onclick={cancelModelLoad}>
+          {t("common.cancel")}
+        </button>
+      {:else if nnLoaded}
+        <button
+          type="button"
+          class="btn btn-sm {aiEngine === 'rapfi' ? 'btn-primary' : ''}"
+          onclick={() => {
+            aiEngine = aiEngine === "rapfi" ? "local" : "rapfi";
+            maybeTriggerAi();
+          }}
+        >
+          {aiEngine === "rapfi" ? t("game.gomoku.useRapfi") : t("game.gomoku.useLocal")}
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm"
+          onclick={() => void handleHintOrAnalyze(true)}
+          disabled={aiThinking || analyzing || game.status !== "playing"}
+        >
+          {t("game.gomoku.deepAnalyze")}
+        </button>
+      {:else}
+        <button
+          type="button"
+          class="btn btn-sm btn-primary"
+          onclick={() => void handleLoadRapfi()}
+        >
+          {cacheStatus?.cached
+            ? t("game.gomoku.enableRapfi")
+            : t("game.gomoku.loadRapfi")}
+        </button>
+      {/if}
+    </div>
+  </div>
+
+  {#if nnLoading && nnProgress}
+    <div class="progress-track">
+      <div class="progress-fill" style="width: {nnProgress.percent}%"></div>
+    </div>
+  {/if}
+
+  {#if nnError}
+    <div class="panel error-banner">
+      <span>{t("game.gomoku.nnError")}: {nnError}</span>
+      <button type="button" class="btn btn-sm" onclick={() => (nnError = null)}>×</button>
+    </div>
+  {/if}
+
   <div class="gm-layout">
     <div
       class="panel board-panel"
@@ -684,7 +912,7 @@
 
       <div class="status-bar">
         <span class="turn-text">
-          {#if aiThinking}
+          {#if aiThinking || analyzing}
             {t("game.aiThinking")}
           {:else if toastMsg}
             <span class="toast-msg">{toastMsg}</span>
@@ -700,6 +928,33 @@
           {/if}
         </span>
       </div>
+
+      <!-- Rapfi Winrate & Eval Bar -->
+      {#if lastEval}
+        {@const blackPct = Math.round(lastEval.winrateBlack * 1000) / 10}
+        {@const whitePct = Math.round((1 - lastEval.winrateBlack) * 1000) / 10}
+        <div class="eval-bar-wrap">
+          <div class="eval-labels">
+            <span>● {blackPct.toFixed(1)}%</span>
+            <span class="eval-lead">
+              {#if lastEval.mateIn !== null}
+                {t("game.gomoku.mateIn").replace("{n}", String(Math.abs(lastEval.mateIn)))}
+              {:else}
+                D{lastEval.depth}{lastEval.selDepth > lastEval.depth ? `-${lastEval.selDepth}` : ""}
+              {/if}
+              · {formatNodes(lastEval.nodes)}n
+              {#if lastEval.speed > 0}
+                · {formatNodes(lastEval.speed)}/s
+              {/if}
+              · {lastEval.durationMs}ms
+            </span>
+            <span>○ {whitePct.toFixed(1)}%</span>
+          </div>
+          <div class="winrate-track">
+            <div class="winrate-black" style="width: {blackPct}%"></div>
+          </div>
+        </div>
+      {/if}
 
       <svg class="gomoku-svg" viewBox="0 0 {BOARD_PX} {BOARD_PX}" role="img" aria-label={t("tool.gomoku.name")}>
         <rect x="0" y="0" width={BOARD_PX} height={BOARD_PX} rx="10" fill="#deb878" stroke="#8b5a2b" stroke-width="4" />
@@ -1430,5 +1685,118 @@
     color: #ffffff;
     font-weight: 700;
     opacity: 1;
+  }
+
+  /* Rapfi NNUE Bar & Winrate Eval Bar */
+  .nn-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 8px 14px;
+    margin-bottom: 0;
+  }
+
+  .nn-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .nn-badge {
+    font-size: 12px;
+    font-weight: 600;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+    white-space: nowrap;
+  }
+
+  .nn-badge.nn-active {
+    background: var(--primary-soft);
+    color: var(--primary);
+    border-color: var(--primary);
+  }
+
+  .nn-desc {
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+
+  .nn-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .progress-track {
+    width: 100%;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    background: var(--primary);
+    transition: width 0.18s ease;
+  }
+
+  .error-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 14px;
+    margin-bottom: 0;
+    border-color: rgba(239, 68, 68, 0.45);
+    background: rgba(239, 68, 68, 0.08);
+    color: #dc2626;
+    font-size: 12.5px;
+  }
+
+  .eval-bar-wrap {
+    width: 100%;
+    max-width: 560px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .eval-labels {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .eval-lead {
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .winrate-track {
+    width: 100%;
+    height: 7px;
+    border-radius: 999px;
+    background: #e2e8f0;
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+
+  .winrate-black {
+    height: 100%;
+    background: #1e293b;
+    transition: width 0.25s ease;
   }
 </style>

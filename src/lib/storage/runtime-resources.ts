@@ -50,6 +50,12 @@ import {
   deleteKataGoModelCache,
   prefetchKataGoModel,
 } from "../../tools/weiqi/katago-ai";
+import {
+  RAPFI_ESTIMATED_BYTES,
+  checkRapfiCacheStatus,
+  deleteRapfiCache,
+  prefetchRapfiAssets,
+} from "../../tools/gomoku/rapfi-ai";
 
 export interface ResourceProgress {
   loadedBytes: number;
@@ -339,6 +345,15 @@ export async function getAllRuntimeResources(): Promise<RuntimeResourceItem[]> {
       requiredForAll: false,
       source: "cdn",
     },
+    {
+      id: "rapfi-gomoku-wasm",
+      toolId: "gomoku",
+      nameKey: "data.res.rapfiGomoku.name",
+      descKey: "data.res.rapfiGomoku.desc",
+      estimatedBytes: RAPFI_ESTIMATED_BYTES,
+      requiredForAll: true,
+      source: "cdn",
+    },
   ];
 
   return items;
@@ -568,7 +583,7 @@ export async function inspectAllResources(): Promise<{
   statuses: Record<string, RuntimeResourceStatus>;
   overview: CacheStorageOverview;
 }> {
-  const [resources, manifest, ffmpegStatus, pandocStatus, ocrStatuses, whisperSummary, dictStatus, hwStatus, kuromojiStatus, ipDbMeta, katagoStatus, overview] = await Promise.all([
+  const [resources, manifest, ffmpegStatus, pandocStatus, ocrStatuses, whisperSummary, dictStatus, hwStatus, kuromojiStatus, ipDbMeta, katagoStatus, rapfiStatus, overview] = await Promise.all([
     getAllRuntimeResources(),
     loadSameOriginManifest(),
     checkFfmpegStatusDirect(),
@@ -580,6 +595,7 @@ export async function inspectAllResources(): Promise<{
     checkKuromojiDictStatus(),
     inspectCachedDatabases(),
     checkKataGoCacheStatus(),
+    checkRapfiCacheStatus(),
     inspectCacheOverview(),
   ]);
 
@@ -631,6 +647,12 @@ export async function inspectAllResources(): Promise<{
     "katago-b10c128-fp16": {
       cached: katagoStatus.models["b10c128-fp16"].cached,
       sizeBytes: katagoStatus.models["b10c128-fp16"].sizeBytes,
+    },
+    "rapfi-gomoku-wasm": {
+      cached: rapfiStatus.cached,
+      sizeBytes: rapfiStatus.sizeBytes,
+      cachedFiles: rapfiStatus.cachedFiles,
+      totalFiles: rapfiStatus.totalFiles,
     },
   };
 
@@ -902,6 +924,21 @@ export async function downloadRuntimeResource(
       },
       signal,
     );
+    return;
+  }
+
+  if (id === "rapfi-gomoku-wasm") {
+    await prefetchRapfiAssets(
+      (p) => {
+        onProgress?.({
+          loadedBytes: p.loadedBytes,
+          totalBytes: p.totalBytes,
+          percent: p.percent,
+          currentFile: p.currentFile,
+        });
+      },
+      signal,
+    );
   }
 }
 
@@ -1008,6 +1045,11 @@ export async function deleteRuntimeResource(id: string): Promise<void> {
   if (id === "katago-b10c128-int8" || id === "katago-b10c128-fp16") {
     const modelId = id === "katago-b10c128-fp16" ? "b10c128-fp16" : "b10c128-int8";
     await deleteKataGoModelCache(modelId);
+    return;
+  }
+
+  if (id === "rapfi-gomoku-wasm") {
+    await deleteRapfiCache();
   }
 }
 
