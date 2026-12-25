@@ -38,6 +38,7 @@
   let loupeCanvas = $state<HTMLCanvasElement | null>(null);
   let copiedKey = $state("");
   let copiedTimer: ReturnType<typeof setTimeout> | null = null;
+  let mobileExpanded = $state(false);
 
   const PIXEL_CELL = 10;
   const LOUPE_CANVAS_SIZE = 11 * PIXEL_CELL; // 110px
@@ -196,19 +197,58 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="cp-panel"
+    class:mobile-expanded={mobileExpanded}
     onclick={(e) => e.stopPropagation()}
     onpointerdown={(e) => e.stopPropagation()}
     onpointerup={(e) => e.stopPropagation()}
   >
-    <div class="cp-head">
-      <div class="cp-title">
-        <Icon name="pipette" size={14} />
-        <span>{t("iv.colorPicker.title")}</span>
-        {#if active}
-          <span class="cp-live-dot" title={t("iv.colorPicker.active")}></span>
-        {/if}
-      </div>
+    <!-- Compact docked bar shown on mobile when collapsed -->
+    <div class="cp-mobile-bar">
+      {#if displayColor}
+        {@const copyVal = displayColor.a < 255 ? displayColor.hexAlpha : displayColor.hex}
+        <button
+          type="button"
+          class="cp-mobile-color"
+          title="{t('common.copy')} HEX"
+          onclick={() => handleCopy("mobile-hex", copyVal)}
+        >
+          <span class="cp-mobile-swatch">
+            <span
+              class="cp-mobile-swatch-fill"
+              style:background="rgba({displayColor.r}, {displayColor.g}, {displayColor.b}, {displayColor.a / 255})"
+            ></span>
+          </span>
+          <span class="cp-mobile-info">
+            <span class="cp-mobile-hex mono">
+              {copyVal}
+              {#if copiedKey === "mobile-hex" || autoCopiedHex === displayColor.hex}
+                <span class="cp-mobile-copied">{t("common.copied")}</span>
+              {/if}
+            </span>
+            <span class="cp-mobile-sub mono">
+              {displayColor.rgb} · ({displayColor.x}, {displayColor.y})
+            </span>
+          </span>
+        </button>
+      {:else}
+        <div class="cp-mobile-empty">
+          <Icon name="pipette" size={14} />
+          {#if active}
+            <span class="cp-live-dot"></span>
+          {/if}
+          <span>{t("iv.colorPicker.emptyHint")}</span>
+        </div>
+      {/if}
+
       <div class="cp-head-actions">
+        <button
+          type="button"
+          class="cp-icon-btn"
+          title={t("iv.meta.expandAll")}
+          onclick={() => (mobileExpanded = true)}
+        >
+          <Icon name="chevron-down" size={14} class="cp-chev-up" />
+        </button>
         <button
           type="button"
           class="cp-icon-btn"
@@ -228,6 +268,44 @@
         </button>
       </div>
     </div>
+
+    <div class="cp-full-content">
+      <div class="cp-head">
+        <div class="cp-title">
+          <Icon name="pipette" size={14} />
+          <span>{t("iv.colorPicker.title")}</span>
+          {#if active}
+            <span class="cp-live-dot" title={t("iv.colorPicker.active")}></span>
+          {/if}
+        </div>
+        <div class="cp-head-actions">
+          <button
+            type="button"
+            class="cp-icon-btn cp-mobile-only"
+            title={t("iv.meta.collapse")}
+            onclick={() => (mobileExpanded = false)}
+          >
+            <Icon name="chevron-down" size={14} />
+          </button>
+          <button
+            type="button"
+            class="cp-icon-btn"
+            class:active={active}
+            title={active ? t("iv.colorPicker.pause") : t("iv.colorPicker.resume")}
+            onclick={onToggleActive}
+          >
+            <Icon name="pipette" size={13} />
+          </button>
+          <button
+            type="button"
+            class="cp-icon-btn"
+            title={t("common.close")}
+            onclick={onClose}
+          >
+            <Icon name="x" size={13} />
+          </button>
+        </div>
+      </div>
 
     {#if displayColor}
       {@const light = isLightColor(displayColor.r, displayColor.g, displayColor.b)}
@@ -326,6 +404,7 @@
         {t("iv.colorPicker.hint")}
       </div>
     {/if}
+    </div>
   </div>
 {/if}
 
@@ -709,15 +788,157 @@
     text-align: center;
   }
 
+  .cp-mobile-bar {
+    display: none;
+  }
+
+  .cp-mobile-only {
+    display: none;
+  }
+
+  .cp-full-content {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .cp-panel :global(.cp-chev-up) {
+    transform: rotate(180deg);
+  }
+
   .mono {
     font-family: var(--font-mono);
   }
 
-  @media (max-width: 640px) {
+  /* On mobile / narrow viewports, dock the color picker at the bottom of .iv-main
+     in normal flex flow so it never overlaps the toolbar or the image area. */
+  @media (max-width: 768px) {
     .cp-panel {
-      width: 230px;
-      top: 48px;
-      right: 8px;
+      position: static;
+      top: auto;
+      right: auto;
+      width: 100%;
+      max-width: none;
+      border-radius: 0;
+      border: none;
+      border-top: 1px solid var(--border);
+      box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.08);
+      flex-shrink: 0;
+      max-height: 44vh;
+      overflow-y: auto;
+    }
+
+    .cp-mobile-only {
+      display: inline-flex;
+    }
+
+    .cp-panel:not(.mobile-expanded) .cp-full-content {
+      display: none;
+    }
+
+    .cp-panel:not(.mobile-expanded) .cp-mobile-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      background: var(--bg-elevated);
+    }
+
+    .cp-mobile-color {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 2px 4px;
+      border: none;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      color: var(--text);
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .cp-mobile-color:hover {
+      background: var(--bg-subtle);
+    }
+
+    .cp-mobile-swatch {
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+      overflow: hidden;
+      flex-shrink: 0;
+      border: 1px solid var(--border);
+      background-image:
+        linear-gradient(45deg, #cbd5e1 25%, transparent 25%),
+        linear-gradient(-45deg, #cbd5e1 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #cbd5e1 75%),
+        linear-gradient(-45deg, transparent 75%, #cbd5e1 75%);
+      background-size: 8px 8px;
+      background-position: 0 0, 0 4px, 4px -4px, -4px 0;
+      background-color: #f8fafc;
+    }
+
+    .cp-mobile-swatch-fill {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .cp-mobile-info {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .cp-mobile-hex {
+      font-size: 13px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .cp-mobile-copied {
+      font-family: inherit;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--primary-soft);
+      color: var(--primary);
+    }
+
+    .cp-mobile-sub {
+      font-size: 11px;
+      color: var(--text-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .cp-mobile-empty {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      overflow: hidden;
+    }
+
+    .cp-mobile-empty span:last-child {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .cp-foot {
+      display: none;
     }
   }
 </style>

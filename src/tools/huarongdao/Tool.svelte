@@ -1184,6 +1184,7 @@
   /* Wooden Board */
   .board-frame {
     width: min(100%, 404px);
+    flex-shrink: 0;
     padding: 12px 12px 0 12px;
     border-radius: 14px;
     background: linear-gradient(145deg, #6d4628, #4b2e18);

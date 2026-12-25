@@ -918,8 +918,13 @@
 
     const color = sample.color;
     pickedColor = color;
-    hoverSample = sample;
-    pickerPointerPos = { x: e.clientX, y: e.clientY };
+    if (e.pointerType === "touch") {
+      hoverSample = null;
+      pickerPointerPos = null;
+    } else {
+      hoverSample = sample;
+      pickerPointerPos = { x: e.clientX, y: e.clientY };
+    }
 
     // Prepend to history (max 16 items, avoiding immediate duplicate)
     if (pickedHistory[0]?.hexAlpha !== color.hexAlpha || pickedHistory[0]?.x !== color.x || pickedHistory[0]?.y !== color.y) {

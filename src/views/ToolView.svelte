@@ -434,7 +434,7 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
+    justify-content: safe center;
   }
 
   .game-fullscreen-stage.is-fullscreen :global(.status-bar),
@@ -505,11 +505,57 @@
   .game-fullscreen-stage:fullscreen :global(.board-frame) {
     width: min(100%, calc((100dvh - 190px) * 0.8));
     max-width: none;
+    flex-shrink: 0;
   }
 
   .game-fullscreen-stage.is-fullscreen :global(.board-frame .piece-label),
   .game-fullscreen-stage:fullscreen :global(.board-frame .piece-label) {
-    font-size: clamp(20px, 3.2vh, 38px);
+    font-size: clamp(16px, min(4.5vw, 3.2vh), 36px);
+  }
+
+  /* On mobile / narrow viewports where 2-column game layouts stack vertically,
+     let the fullscreen container scroll naturally instead of squashing the board panel */
+  @media (max-width: 900px) {
+    .game-fullscreen-stage.is-fullscreen,
+    .game-fullscreen-stage:fullscreen {
+      padding: 8px 10px 14px;
+    }
+
+    .game-fullscreen-stage.is-fullscreen :global(.game-shell),
+    .game-fullscreen-stage:fullscreen :global(.game-shell) {
+      flex: 0 0 auto;
+      min-height: auto;
+    }
+
+    .game-fullscreen-stage.is-fullscreen :global(.chess-layout),
+    .game-fullscreen-stage:fullscreen :global(.chess-layout),
+    .game-fullscreen-stage.is-fullscreen :global(.checkers-layout),
+    .game-fullscreen-stage:fullscreen :global(.checkers-layout),
+    .game-fullscreen-stage.is-fullscreen :global(.xq-layout),
+    .game-fullscreen-stage:fullscreen :global(.xq-layout),
+    .game-fullscreen-stage.is-fullscreen :global(.shogi-layout),
+    .game-fullscreen-stage:fullscreen :global(.shogi-layout),
+    .game-fullscreen-stage.is-fullscreen :global(.dsq-layout),
+    .game-fullscreen-stage:fullscreen :global(.dsq-layout),
+    .game-fullscreen-stage.is-fullscreen :global(.bg-layout),
+    .game-fullscreen-stage:fullscreen :global(.bg-layout),
+    .game-fullscreen-stage.is-fullscreen :global(.sudoku-layout),
+    .game-fullscreen-stage:fullscreen :global(.sudoku-layout),
+    .game-fullscreen-stage.is-fullscreen :global(.hrd-layout),
+    .game-fullscreen-stage:fullscreen :global(.hrd-layout) {
+      flex: 0 0 auto;
+      min-height: auto;
+      align-items: start;
+    }
+
+    .game-fullscreen-stage.is-fullscreen :global(.board-panel),
+    .game-fullscreen-stage:fullscreen :global(.board-panel),
+    .game-fullscreen-stage.is-fullscreen :global(.board-wrap),
+    .game-fullscreen-stage:fullscreen :global(.board-wrap) {
+      flex: 0 0 auto;
+      min-height: auto;
+      justify-content: flex-start;
+    }
   }
 
   /* Backgammon full-bleed board */
