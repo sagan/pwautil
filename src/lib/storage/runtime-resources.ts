@@ -327,6 +327,15 @@ export async function getAllRuntimeResources(): Promise<RuntimeResourceItem[]> {
       nameKey: "data.res.katagoInt8.name",
       descKey: "data.res.katagoInt8.desc",
       estimatedBytes: KATAGO_MODELS[0].estimatedBytes,
+      requiredForAll: true,
+      source: "cdn",
+    },
+    {
+      id: "katago-b10c128-fp16",
+      toolId: "weiqi",
+      nameKey: "data.res.katagoFp16.name",
+      descKey: "data.res.katagoFp16.desc",
+      estimatedBytes: KATAGO_MODELS[1].estimatedBytes,
       requiredForAll: false,
       source: "cdn",
     },
@@ -619,6 +628,10 @@ export async function inspectAllResources(): Promise<{
       cached: katagoStatus.models["b10c128-int8"].cached,
       sizeBytes: katagoStatus.models["b10c128-int8"].sizeBytes,
     },
+    "katago-b10c128-fp16": {
+      cached: katagoStatus.models["b10c128-fp16"].cached,
+      sizeBytes: katagoStatus.models["b10c128-fp16"].sizeBytes,
+    },
   };
 
   return { resources, statuses, overview };
@@ -875,9 +888,10 @@ export async function downloadRuntimeResource(
     return;
   }
 
-  if (id === "katago-b10c128-int8") {
+  if (id === "katago-b10c128-int8" || id === "katago-b10c128-fp16") {
+    const modelId = id === "katago-b10c128-fp16" ? "b10c128-fp16" : "b10c128-int8";
     await prefetchKataGoModel(
-      "b10c128-int8",
+      modelId,
       (p) => {
         onProgress?.({
           loadedBytes: p.loadedBytes,
@@ -991,8 +1005,9 @@ export async function deleteRuntimeResource(id: string): Promise<void> {
     return;
   }
 
-  if (id === "katago-b10c128-int8") {
-    await deleteKataGoModelCache("b10c128-int8");
+  if (id === "katago-b10c128-int8" || id === "katago-b10c128-fp16") {
+    const modelId = id === "katago-b10c128-fp16" ? "b10c128-fp16" : "b10c128-int8";
+    await deleteKataGoModelCache(modelId);
   }
 }
 
