@@ -56,6 +56,24 @@ import {
   deleteRapfiCache,
   prefetchRapfiAssets,
 } from "../../tools/gomoku/rapfi-ai";
+import {
+  STOCKFISH_ESTIMATED_BYTES,
+  checkStockfishCacheStatus,
+  deleteStockfishCache,
+  prefetchStockfishAssets,
+} from "../../tools/chess/stockfish-ai";
+import {
+  PIKAFISH_ESTIMATED_BYTES,
+  checkPikafishCacheStatus,
+  deletePikafishCache,
+  prefetchPikafishAssets,
+} from "../../tools/xiangqi/pikafish-ai";
+import {
+  SHOGI_NNUE_ESTIMATED_BYTES,
+  checkShogiNnueCacheStatus,
+  deleteShogiNnueCache,
+  prefetchShogiNnueAssets,
+} from "../../tools/shogi/shogi-nnue-ai";
 
 export interface ResourceProgress {
   loadedBytes: number;
@@ -354,6 +372,33 @@ export async function getAllRuntimeResources(): Promise<RuntimeResourceItem[]> {
       requiredForAll: true,
       source: "cdn",
     },
+    {
+      id: "stockfish-chess-wasm",
+      toolId: "chess",
+      nameKey: "data.res.stockfishChess.name",
+      descKey: "data.res.stockfishChess.desc",
+      estimatedBytes: STOCKFISH_ESTIMATED_BYTES,
+      requiredForAll: true,
+      source: "cdn",
+    },
+    {
+      id: "pikafish-xiangqi-wasm",
+      toolId: "xiangqi",
+      nameKey: "data.res.pikafishXiangqi.name",
+      descKey: "data.res.pikafishXiangqi.desc",
+      estimatedBytes: PIKAFISH_ESTIMATED_BYTES,
+      requiredForAll: true,
+      source: "cdn",
+    },
+    {
+      id: "shogi-nnue-wasm",
+      toolId: "shogi",
+      nameKey: "data.res.shogiNnue.name",
+      descKey: "data.res.shogiNnue.desc",
+      estimatedBytes: SHOGI_NNUE_ESTIMATED_BYTES,
+      requiredForAll: true,
+      source: "cdn",
+    },
   ];
 
   return items;
@@ -583,7 +628,7 @@ export async function inspectAllResources(): Promise<{
   statuses: Record<string, RuntimeResourceStatus>;
   overview: CacheStorageOverview;
 }> {
-  const [resources, manifest, ffmpegStatus, pandocStatus, ocrStatuses, whisperSummary, dictStatus, hwStatus, kuromojiStatus, ipDbMeta, katagoStatus, rapfiStatus, overview] = await Promise.all([
+  const [resources, manifest, ffmpegStatus, pandocStatus, ocrStatuses, whisperSummary, dictStatus, hwStatus, kuromojiStatus, ipDbMeta, katagoStatus, rapfiStatus, stockfishStatus, pikafishStatus, shogiNnueStatus, overview] = await Promise.all([
     getAllRuntimeResources(),
     loadSameOriginManifest(),
     checkFfmpegStatusDirect(),
@@ -596,6 +641,9 @@ export async function inspectAllResources(): Promise<{
     inspectCachedDatabases(),
     checkKataGoCacheStatus(),
     checkRapfiCacheStatus(),
+    checkStockfishCacheStatus(),
+    checkPikafishCacheStatus(),
+    checkShogiNnueCacheStatus(),
     inspectCacheOverview(),
   ]);
 
@@ -653,6 +701,24 @@ export async function inspectAllResources(): Promise<{
       sizeBytes: rapfiStatus.sizeBytes,
       cachedFiles: rapfiStatus.cachedFiles,
       totalFiles: rapfiStatus.totalFiles,
+    },
+    "stockfish-chess-wasm": {
+      cached: stockfishStatus.cached,
+      sizeBytes: stockfishStatus.sizeBytes,
+      cachedFiles: stockfishStatus.cachedFiles,
+      totalFiles: stockfishStatus.totalFiles,
+    },
+    "pikafish-xiangqi-wasm": {
+      cached: pikafishStatus.cached,
+      sizeBytes: pikafishStatus.sizeBytes,
+      cachedFiles: pikafishStatus.cachedFiles,
+      totalFiles: pikafishStatus.totalFiles,
+    },
+    "shogi-nnue-wasm": {
+      cached: shogiNnueStatus.cached,
+      sizeBytes: shogiNnueStatus.sizeBytes,
+      cachedFiles: shogiNnueStatus.cachedFiles,
+      totalFiles: shogiNnueStatus.totalFiles,
     },
   };
 
@@ -939,6 +1005,51 @@ export async function downloadRuntimeResource(
       },
       signal,
     );
+    return;
+  }
+
+  if (id === "stockfish-chess-wasm") {
+    await prefetchStockfishAssets(
+      (p) => {
+        onProgress?.({
+          loadedBytes: p.loadedBytes,
+          totalBytes: p.totalBytes,
+          percent: p.percent,
+          currentFile: p.currentFile,
+        });
+      },
+      signal,
+    );
+    return;
+  }
+
+  if (id === "pikafish-xiangqi-wasm") {
+    await prefetchPikafishAssets(
+      (p) => {
+        onProgress?.({
+          loadedBytes: p.loadedBytes,
+          totalBytes: p.totalBytes,
+          percent: p.percent,
+          currentFile: p.currentFile,
+        });
+      },
+      signal,
+    );
+    return;
+  }
+
+  if (id === "shogi-nnue-wasm") {
+    await prefetchShogiNnueAssets(
+      (p) => {
+        onProgress?.({
+          loadedBytes: p.loadedBytes,
+          totalBytes: p.totalBytes,
+          percent: p.percent,
+          currentFile: p.currentFile,
+        });
+      },
+      signal,
+    );
   }
 }
 
@@ -1050,6 +1161,21 @@ export async function deleteRuntimeResource(id: string): Promise<void> {
 
   if (id === "rapfi-gomoku-wasm") {
     await deleteRapfiCache();
+    return;
+  }
+
+  if (id === "stockfish-chess-wasm") {
+    await deleteStockfishCache();
+    return;
+  }
+
+  if (id === "pikafish-xiangqi-wasm") {
+    await deletePikafishCache();
+    return;
+  }
+
+  if (id === "shogi-nnue-wasm") {
+    await deleteShogiNnueCache();
   }
 }
 

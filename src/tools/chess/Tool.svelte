@@ -46,6 +46,17 @@
     importChessText,
     snapshotToFen,
   } from "./formats";
+  import {
+    checkStockfishCacheStatus,
+    getLoadedStockfishInfo,
+    loadStockfishEngine,
+    searchStockfishMove,
+    type ChessAiEngineType,
+    type StockfishBackend,
+    type StockfishCacheStatus,
+    type StockfishProgress,
+    type StockfishSearchResult,
+  } from "./stockfish-ai";
 
   const TOOL_ID = "chess" as const;
 
@@ -57,6 +68,20 @@
   let pendingPromo = $state<{ from: [number, number]; to: [number, number] } | null>(null);
   let flipped = $state(false);
   let aiThinking = $state(false);
+  let analyzing = $state(false);
+  let hintMove = $state<ChessMove | null>(null);
+
+  // Stockfish 19 NNUE WASM AI state
+  let aiEngine = $state<ChessAiEngineType>("local");
+  let nnLoaded = $state(false);
+  let nnLoading = $state(false);
+  let nnBackend = $state<StockfishBackend>("wasm");
+  let nnProgress = $state<StockfishProgress | null>(null);
+  let nnError = $state<string | null>(null);
+  let cacheStatus = $state<StockfishCacheStatus | null>(null);
+  let lastEval = $state<StockfishSearchResult | null>(null);
+  let loadAbort: AbortController | null = null;
+  let aiRequestSeq = 0;
 
   // Replay & Timeline state
   let replaying = $state(false);
@@ -150,8 +175,28 @@
     return s.turn === "w" ? t("game.chess.whiteTurn") : t("game.chess.blackTurn");
   }
 
+  function formatBytes(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function formatNodes(n: number): string {
+    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+    if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+    return String(n);
+  }
+
+  function formatEvalCp(cpWhite: number): string {
+    const val = cpWhite / 100;
+    return `${val >= 0 ? "+" : ""}${val.toFixed(2)}`;
+  }
+
   function buildMeta(s: ChessState) {
-    const modeStr = s.mode === "ai" ? `AI (${diffLabel(s.difficulty)})` : t("game.mode.pvp");
+    const modeStr =
+      s.mode === "ai"
+        ? `${aiEngine === "stockfish" && nnLoaded ? "Stockfish 19" : "AI"} (${diffLabel(s.difficulty)})`
+        : t("game.mode.pvp");
     return {
       summary: `${t("tool.chess.name")} · ${modeStr} · ${statusSummary(s)}`,
       inputPreview: `${t("game.moves")}: ${getTotalChessMoves(s)} | ${s.mode === "ai" ? (s.playerColor === "w" ? t("game.chess.playWhite") : t("game.chess.playBlack")) : t("game.mode.pvp")}`,
@@ -172,11 +217,70 @@
   }
 
   function cancelAi() {
+    aiRequestSeq++;
     if (aiTimer) {
       clearTimeout(aiTimer);
       aiTimer = null;
     }
     aiThinking = false;
+    analyzing = false;
+  }
+
+  function cancelModelLoad() {
+    if (loadAbort) {
+      loadAbort.abort();
+      loadAbort = null;
+    }
+    nnLoading = false;
+    nnProgress = null;
+  }
+
+  async function refreshCacheStatus() {
+    cacheStatus = await checkStockfishCacheStatus();
+  }
+
+  async function handleLoadStockfish() {
+    if (nnLoading) return;
+    nnError = null;
+    nnLoading = true;
+    loadAbort = new AbortController();
+    try {
+      const info = await loadStockfishEngine((p) => {
+        nnProgress = p;
+      }, loadAbort.signal);
+      nnBackend = info.backend;
+      nnLoaded = true;
+      aiEngine = "stockfish";
+      await refreshCacheStatus();
+      maybeTriggerAi();
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === "AbortError")) {
+        nnError = err instanceof Error ? err.message : String(err);
+      }
+    } finally {
+      nnLoading = false;
+      loadAbort = null;
+    }
+  }
+
+  async function handleAnalyzePosition(deep = true) {
+    if (aiThinking || analyzing || game.status !== "playing") return;
+    if (!nnLoaded || aiEngine !== "stockfish") return;
+    const snap = $state.snapshot(game);
+    const reqSeq = ++aiRequestSeq;
+    analyzing = true;
+    nnError = null;
+    try {
+      const res = await searchStockfishMove(snap, "master", deep ? 1500 : 600);
+      if (reqSeq !== aiRequestSeq) return;
+      hintMove = res.move;
+      lastEval = res;
+    } catch (err) {
+      if (reqSeq !== aiRequestSeq) return;
+      nnError = err instanceof Error ? err.message : String(err);
+    } finally {
+      if (reqSeq === aiRequestSeq) analyzing = false;
+    }
   }
 
   function stopReplay() {
@@ -221,13 +325,48 @@
     if (game.mode !== "ai" || game.status !== "playing") return;
     if (game.turn === game.playerColor) return;
 
+    const reqSeq = ++aiRequestSeq;
     aiThinking = true;
+
+    if (aiEngine === "stockfish" && nnLoaded) {
+      const snap = $state.snapshot(game);
+      void searchStockfishMove(snap, snap.difficulty)
+        .then((res) => {
+          if (reqSeq !== aiRequestSeq) return;
+          aiThinking = false;
+          lastEval = res;
+          hintMove = null;
+          const next = makeChessMove(game, res.move);
+          game = next;
+          playChessMoveSound(res.move, next);
+          scheduleSave(game.status !== "playing");
+          void scrollActiveMoveIntoView();
+        })
+        .catch((err) => {
+          if (reqSeq !== aiRequestSeq) return;
+          nnError = err instanceof Error ? err.message : String(err);
+          const best = findBestChessMove(snap, snap.difficulty);
+          aiThinking = false;
+          if (best) {
+            hintMove = null;
+            const next = makeChessMove(game, best);
+            game = next;
+            playChessMoveSound(best, next);
+            scheduleSave(game.status !== "playing");
+            void scrollActiveMoveIntoView();
+          }
+        });
+      return;
+    }
+
     aiTimer = setTimeout(() => {
+      if (reqSeq !== aiRequestSeq) return;
       const snap = $state.snapshot(game);
       const best = findBestChessMove(snap, snap.difficulty);
       aiThinking = false;
       aiTimer = null;
       if (best) {
+        hintMove = null;
         const next = makeChessMove(game, best);
         game = next;
         playChessMoveSound(best, next);
@@ -246,6 +385,8 @@
     cancelAi();
     selected = null;
     pendingPromo = null;
+    hintMove = null;
+    lastEval = null;
     flipped = mode === "ai" && playerColor === "b";
     const session = startNewGameSessionId(TOOL_ID);
     docId = session.docId;
@@ -583,6 +724,14 @@
   }
 
   onMount(async () => {
+    const activeInfo = getLoadedStockfishInfo();
+    if (activeInfo.loaded) {
+      nnLoaded = true;
+      nnBackend = activeInfo.backend;
+      aiEngine = "stockfish";
+    }
+    void refreshCacheStatus();
+
     const loaded = await loadOrCreateGameSession(
       TOOL_ID,
       () => createNewChess("ai", "medium", "w"),
@@ -600,6 +749,7 @@
   onDestroy(() => {
     stopReplay();
     cancelAi();
+    cancelModelLoad();
     if (toastTimer) clearTimeout(toastTimer);
     if (saveTimer) {
       clearTimeout(saveTimer);
@@ -668,6 +818,78 @@
     </div>
   </div>
 
+  <!-- Stockfish 19 NNUE WASM AI Bar -->
+  <div class="panel nn-bar">
+    <div class="nn-left">
+      <span class="nn-badge" class:nn-active={aiEngine === "stockfish" && nnLoaded}>
+        {aiEngine === "stockfish" && nnLoaded
+          ? `Stockfish 19 NNUE · ${nnBackend === "wasm-simd" ? "WASM SIMD" : "WASM"}`
+          : t("game.chess.engineLocal")}
+      </span>
+      <span class="nn-desc">
+        {#if nnLoading && nnProgress}
+          {nnProgress.phase === "initializing"
+            ? t("game.chess.nnInitializing")
+            : `${t("game.chess.nnDownloading")} ${nnProgress.currentFile} (${nnProgress.percent}% · ${formatBytes(nnProgress.loadedBytes)}/${formatBytes(nnProgress.totalBytes)})`}
+        {:else if nnLoaded}
+          {t("game.chess.nnReadyDesc")}
+        {:else}
+          {t("game.chess.nnPromoDesc")}
+        {/if}
+      </span>
+    </div>
+
+    <div class="nn-controls">
+      {#if nnLoading}
+        <button type="button" class="btn btn-sm" onclick={cancelModelLoad}>
+          {t("common.cancel")}
+        </button>
+      {:else if nnLoaded}
+        <button
+          type="button"
+          class="btn btn-sm {aiEngine === 'stockfish' ? 'btn-primary' : ''}"
+          onclick={() => {
+            aiEngine = aiEngine === "stockfish" ? "local" : "stockfish";
+            maybeTriggerAi();
+          }}
+        >
+          {aiEngine === "stockfish" ? t("game.chess.useStockfish") : t("game.chess.useLocal")}
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm"
+          onclick={() => void handleAnalyzePosition(true)}
+          disabled={aiThinking || analyzing || game.status !== "playing" || aiEngine !== "stockfish"}
+        >
+          {t("game.chess.deepAnalyze")}
+        </button>
+      {:else}
+        <button
+          type="button"
+          class="btn btn-sm btn-primary"
+          onclick={() => void handleLoadStockfish()}
+        >
+          {cacheStatus?.cached
+            ? t("game.chess.enableStockfish")
+            : t("game.chess.loadStockfish")}
+        </button>
+      {/if}
+    </div>
+  </div>
+
+  {#if nnLoading && nnProgress}
+    <div class="progress-track">
+      <div class="progress-fill" style="width: {nnProgress.percent}%"></div>
+    </div>
+  {/if}
+
+  {#if nnError}
+    <div class="panel error-banner">
+      <span>{t("game.chess.nnError")}: {nnError}</span>
+      <button type="button" class="btn btn-sm" onclick={() => (nnError = null)}>×</button>
+    </div>
+  {/if}
+
   <div class="chess-layout">
     <div
       class="panel board-panel"
@@ -700,7 +922,7 @@
 
       <div class="status-bar">
         <span class="turn-indicator" class:in-check={game.inCheck}>
-          {#if aiThinking}
+          {#if aiThinking || analyzing}
             {t("game.aiThinking")}
           {:else if toastMsg}
             <span class="toast-msg">{toastMsg}</span>
@@ -720,6 +942,32 @@
         </span>
       </div>
 
+      <!-- Stockfish Winrate & Eval Bar -->
+      {#if lastEval}
+        {@const whitePct = Math.round(lastEval.winrateWhite * 1000) / 10}
+        {@const blackPct = Math.round((1 - lastEval.winrateWhite) * 1000) / 10}
+        {@const cpWhite = game.turn === "w" ? lastEval.evalCp : -lastEval.evalCp}
+        <div class="eval-bar-wrap">
+          <div class="eval-labels">
+            <span>♔ {whitePct.toFixed(1)}%</span>
+            <span class="eval-lead">
+              {#if lastEval.mateIn !== null}
+                M{Math.abs(lastEval.mateIn)}
+              {:else}
+                {formatEvalCp(cpWhite)}
+              {/if}
+              · D{lastEval.depth}{lastEval.selDepth > lastEval.depth ? `-${lastEval.selDepth}` : ""}
+              · {formatNodes(lastEval.nodes)}n
+              · {lastEval.durationMs}ms
+            </span>
+            <span>♚ {blackPct.toFixed(1)}%</span>
+          </div>
+          <div class="winrate-track">
+            <div class="winrate-white" style="width: {whitePct}%"></div>
+          </div>
+        </div>
+      {/if}
+
       <div class="chess-board">
         {#each Array(8) as _, vr}
           {@const r = flipped ? 7 - vr : vr}
@@ -734,6 +982,10 @@
               ((game.lastMove.from[0] === r && game.lastMove.from[1] === c) ||
                 (game.lastMove.to[0] === r && game.lastMove.to[1] === c))}
             {@const isCheckedKing = game.inCheck && piece?.type === "k" && piece.color === game.turn}
+            {@const isHintSq =
+              hintMove !== null &&
+              ((hintMove.from[0] === r && hintMove.from[1] === c) ||
+                (hintMove.to[0] === r && hintMove.to[1] === c))}
             <button
               type="button"
               class="sq"
@@ -741,8 +993,12 @@
               class:dark={!isLight}
               class:selected={isSel}
               class:last-move={isLast}
+              class:hint-sq={isHintSq}
               class:checked-king={isCheckedKing}
-              onclick={() => handleSquareClick(r, c)}
+              onclick={() => {
+                hintMove = null;
+                handleSquareClick(r, c);
+              }}
             >
               {#if vc === 0}
                 <span class="coord rank-coord">{8 - r}</span>
@@ -1517,5 +1773,122 @@
     color: #ffffff;
     font-weight: 700;
     opacity: 1;
+  }
+
+  .sq.hint-sq {
+    box-shadow: inset 0 0 0 3px #10b981;
+  }
+
+  /* Stockfish NNUE Bar & Eval Bar */
+  .nn-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 8px 14px;
+    margin-bottom: 0;
+  }
+
+  .nn-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .nn-badge {
+    font-size: 12px;
+    font-weight: 600;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+    white-space: nowrap;
+  }
+
+  .nn-badge.nn-active {
+    background: var(--primary-soft);
+    color: var(--primary);
+    border-color: var(--primary);
+  }
+
+  .nn-desc {
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+
+  .nn-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .progress-track {
+    width: 100%;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    background: var(--primary);
+    transition: width 0.18s ease;
+  }
+
+  .error-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 14px;
+    margin-bottom: 0;
+    border-color: rgba(239, 68, 68, 0.45);
+    background: rgba(239, 68, 68, 0.08);
+    color: #dc2626;
+    font-size: 12.5px;
+  }
+
+  .eval-bar-wrap {
+    width: 100%;
+    max-width: 520px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .eval-labels {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .eval-lead {
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .winrate-track {
+    width: 100%;
+    height: 7px;
+    border-radius: 999px;
+    background: #1e293b;
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+
+  .winrate-white {
+    height: 100%;
+    background: #f8fafc;
+    transition: width 0.25s ease;
   }
 </style>

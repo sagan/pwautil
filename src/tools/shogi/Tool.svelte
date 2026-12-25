@@ -52,6 +52,17 @@
     importShogiText,
     snapshotToSfen,
   } from "./formats";
+  import {
+    checkShogiNnueCacheStatus,
+    getLoadedShogiNnueInfo,
+    loadShogiNnueEngine,
+    searchShogiNnueMove,
+    type ShogiAiEngineType,
+    type ShogiNnueBackend,
+    type ShogiNnueCacheStatus,
+    type ShogiNnueProgress,
+    type ShogiNnueSearchResult,
+  } from "./shogi-nnue-ai";
 
   const TOOL_ID = "shogi" as const;
   const RANK_KANJI = ["一", "二", "三", "四", "五", "六", "七", "八", "九"];
@@ -65,6 +76,20 @@
   let pendingPromo = $state<{ from: [number, number]; to: [number, number]; moves: ShogiMove[] } | null>(null);
   let flipped = $state(false);
   let aiThinking = $state(false);
+  let analyzing = $state(false);
+  let hintMove = $state<ShogiMove | null>(null);
+
+  // Shogi KA2-2048 NNUE WASM AI state
+  let aiEngine = $state<ShogiAiEngineType>("local");
+  let nnLoaded = $state(false);
+  let nnLoading = $state(false);
+  let nnBackend = $state<ShogiNnueBackend>("wasm");
+  let nnProgress = $state<ShogiNnueProgress | null>(null);
+  let nnError = $state<string | null>(null);
+  let cacheStatus = $state<ShogiNnueCacheStatus | null>(null);
+  let lastEval = $state<ShogiNnueSearchResult | null>(null);
+  let loadAbort: AbortController | null = null;
+  let aiRequestSeq = 0;
 
   // Replay & Timeline state
   let replaying = $state(false);
@@ -176,8 +201,27 @@
     return s.turn === "s" ? t("game.shogi.senteTurn") : t("game.shogi.goteTurn");
   }
 
+  function formatBytes(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function formatNodes(n: number): string {
+    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+    if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+    return String(n);
+  }
+
+  function formatEvalCp(cpSente: number): string {
+    return `${cpSente >= 0 ? "+" : ""}${Math.round(cpSente)}`;
+  }
+
   function buildMeta(s: ShogiState) {
-    const modeStr = s.mode === "ai" ? `AI (${t(`game.ai.${s.difficulty}`)})` : t("game.mode.pvp");
+    const modeStr =
+      s.mode === "ai"
+        ? `${aiEngine === "nnue" && nnLoaded ? "NNUE" : "AI"} (${t(`game.ai.${s.difficulty}`)})`
+        : t("game.mode.pvp");
     return {
       summary: `${t("tool.shogi.name")} · ${modeStr} · ${statusSummary(s)}`,
       inputPreview: `${t("game.moves")}: ${getTotalShogiMoves(s)}`,
@@ -198,11 +242,70 @@
   }
 
   function cancelAi() {
+    aiRequestSeq++;
     if (aiTimer) {
       clearTimeout(aiTimer);
       aiTimer = null;
     }
     aiThinking = false;
+    analyzing = false;
+  }
+
+  function cancelModelLoad() {
+    if (loadAbort) {
+      loadAbort.abort();
+      loadAbort = null;
+    }
+    nnLoading = false;
+    nnProgress = null;
+  }
+
+  async function refreshCacheStatus() {
+    cacheStatus = await checkShogiNnueCacheStatus();
+  }
+
+  async function handleLoadShogiNnue() {
+    if (nnLoading) return;
+    nnError = null;
+    nnLoading = true;
+    loadAbort = new AbortController();
+    try {
+      const info = await loadShogiNnueEngine((p) => {
+        nnProgress = p;
+      }, loadAbort.signal);
+      nnBackend = info.backend;
+      nnLoaded = true;
+      aiEngine = "nnue";
+      await refreshCacheStatus();
+      maybeTriggerAi();
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === "AbortError")) {
+        nnError = err instanceof Error ? err.message : String(err);
+      }
+    } finally {
+      nnLoading = false;
+      loadAbort = null;
+    }
+  }
+
+  async function handleAnalyzePosition(deep = true) {
+    if (aiThinking || analyzing || game.status !== "playing") return;
+    if (!nnLoaded || aiEngine !== "nnue") return;
+    const snap = $state.snapshot(game);
+    const reqSeq = ++aiRequestSeq;
+    analyzing = true;
+    nnError = null;
+    try {
+      const res = await searchShogiNnueMove(snap, "master", currentStep + 1, deep ? 1500 : 600);
+      if (reqSeq !== aiRequestSeq) return;
+      hintMove = res.move;
+      lastEval = res;
+    } catch (err) {
+      if (reqSeq !== aiRequestSeq) return;
+      nnError = err instanceof Error ? err.message : String(err);
+    } finally {
+      if (reqSeq === aiRequestSeq) analyzing = false;
+    }
   }
 
   function stopReplay() {
@@ -247,13 +350,49 @@
     if (game.mode !== "ai" || game.status !== "playing") return;
     if (game.turn === game.playerSide) return;
 
+    const reqSeq = ++aiRequestSeq;
     aiThinking = true;
+
+    if (aiEngine === "nnue" && nnLoaded) {
+      const snap = $state.snapshot(game);
+      const stepNum = currentStep + 1;
+      void searchShogiNnueMove(snap, snap.difficulty, stepNum)
+        .then((res) => {
+          if (reqSeq !== aiRequestSeq) return;
+          aiThinking = false;
+          lastEval = res;
+          hintMove = null;
+          const next = makeShogiMove(game, res.move);
+          game = next;
+          playShogiMoveSound(res.move, next);
+          scheduleSave(game.status !== "playing");
+          void scrollActiveMoveIntoView();
+        })
+        .catch((err) => {
+          if (reqSeq !== aiRequestSeq) return;
+          nnError = err instanceof Error ? err.message : String(err);
+          const best = findBestShogiMove(snap.board, snap.hands, snap.turn, snap.difficulty);
+          aiThinking = false;
+          if (best) {
+            hintMove = null;
+            const next = makeShogiMove(game, best);
+            game = next;
+            playShogiMoveSound(best, next);
+            scheduleSave(game.status !== "playing");
+            void scrollActiveMoveIntoView();
+          }
+        });
+      return;
+    }
+
     aiTimer = setTimeout(() => {
+      if (reqSeq !== aiRequestSeq) return;
       const snap = $state.snapshot(game);
       const best = findBestShogiMove(snap.board, snap.hands, snap.turn, snap.difficulty);
       aiThinking = false;
       aiTimer = null;
       if (best) {
+        hintMove = null;
         const next = makeShogiMove(game, best);
         game = next;
         playShogiMoveSound(best, next);
@@ -273,6 +412,8 @@
     selectedCell = null;
     selectedHand = null;
     pendingPromo = null;
+    hintMove = null;
+    lastEval = null;
     flipped = mode === "ai" && playerSide === "g";
     const session = startNewGameSessionId(TOOL_ID);
     docId = session.docId;
@@ -623,6 +764,14 @@
   }
 
   onMount(async () => {
+    const activeInfo = getLoadedShogiNnueInfo();
+    if (activeInfo.loaded) {
+      nnLoaded = true;
+      nnBackend = activeInfo.backend;
+      aiEngine = "nnue";
+    }
+    void refreshCacheStatus();
+
     const loaded = await loadOrCreateGameSession(
       TOOL_ID,
       () => createNewShogi("ai", "medium", "s"),
@@ -640,6 +789,7 @@
   onDestroy(() => {
     stopReplay();
     cancelAi();
+    cancelModelLoad();
     if (toastTimer) clearTimeout(toastTimer);
     if (saveTimer) {
       clearTimeout(saveTimer);
@@ -738,6 +888,78 @@
     </div>
   </div>
 
+  <!-- Shogi NNUE WASM AI Bar -->
+  <div class="panel nn-bar">
+    <div class="nn-left">
+      <span class="nn-badge" class:nn-active={aiEngine === "nnue" && nnLoaded}>
+        {aiEngine === "nnue" && nnLoaded
+          ? `KA2-2048 NNUE · ${nnBackend === "wasm-simd" ? "WASM SIMD" : "WASM"}`
+          : t("game.shogi.engineLocal")}
+      </span>
+      <span class="nn-desc">
+        {#if nnLoading && nnProgress}
+          {nnProgress.phase === "initializing"
+            ? t("game.shogi.nnInitializing")
+            : `${t("game.shogi.nnDownloading")} ${nnProgress.currentFile} (${nnProgress.percent}% · ${formatBytes(nnProgress.loadedBytes)}/${formatBytes(nnProgress.totalBytes)})`}
+        {:else if nnLoaded}
+          {t("game.shogi.nnReadyDesc")}
+        {:else}
+          {t("game.shogi.nnPromoDesc")}
+        {/if}
+      </span>
+    </div>
+
+    <div class="nn-controls">
+      {#if nnLoading}
+        <button type="button" class="btn btn-sm" onclick={cancelModelLoad}>
+          {t("common.cancel")}
+        </button>
+      {:else if nnLoaded}
+        <button
+          type="button"
+          class="btn btn-sm {aiEngine === 'nnue' ? 'btn-primary' : ''}"
+          onclick={() => {
+            aiEngine = aiEngine === "nnue" ? "local" : "nnue";
+            maybeTriggerAi();
+          }}
+        >
+          {aiEngine === "nnue" ? t("game.shogi.useNnue") : t("game.shogi.useLocal")}
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm"
+          onclick={() => void handleAnalyzePosition(true)}
+          disabled={aiThinking || analyzing || game.status !== "playing" || aiEngine !== "nnue"}
+        >
+          {t("game.shogi.deepAnalyze")}
+        </button>
+      {:else}
+        <button
+          type="button"
+          class="btn btn-sm btn-primary"
+          onclick={() => void handleLoadShogiNnue()}
+        >
+          {cacheStatus?.cached
+            ? t("game.shogi.enableNnue")
+            : t("game.shogi.loadNnue")}
+        </button>
+      {/if}
+    </div>
+  </div>
+
+  {#if nnLoading && nnProgress}
+    <div class="progress-track">
+      <div class="progress-fill" style="width: {nnProgress.percent}%"></div>
+    </div>
+  {/if}
+
+  {#if nnError}
+    <div class="panel error-banner">
+      <span>{t("game.shogi.nnError")}: {nnError}</span>
+      <button type="button" class="btn btn-sm" onclick={() => (nnError = null)}>×</button>
+    </div>
+  {/if}
+
   <div class="shogi-layout">
     <div
       class="panel board-panel"
@@ -773,7 +995,7 @@
 
       <div class="status-bar">
         <span class="turn-indicator" class:in-check={game.inCheck}>
-          {#if aiThinking}
+          {#if aiThinking || analyzing}
             {t("game.aiThinking")}
           {:else if toastMsg}
             <span class="toast-msg">{toastMsg}</span>
@@ -792,6 +1014,32 @@
           {/if}
         </span>
       </div>
+
+      <!-- Shogi NNUE Winrate & Eval Bar -->
+      {#if lastEval}
+        {@const sentePct = Math.round(lastEval.winrateSente * 1000) / 10}
+        {@const gotePct = Math.round((1 - lastEval.winrateSente) * 1000) / 10}
+        {@const cpSente = game.turn === "s" ? lastEval.evalCp : -lastEval.evalCp}
+        <div class="eval-bar-wrap">
+          <div class="eval-labels">
+            <span>▲ {sentePct.toFixed(1)}%</span>
+            <span class="eval-lead">
+              {#if lastEval.mateIn !== null}
+                M{Math.abs(lastEval.mateIn)}
+              {:else}
+                {formatEvalCp(cpSente)}
+              {/if}
+              · D{lastEval.depth}
+              · {formatNodes(lastEval.nodes)}n
+              · {lastEval.durationMs}ms
+            </span>
+            <span>△ {gotePct.toFixed(1)}%</span>
+          </div>
+          <div class="winrate-track">
+            <div class="winrate-sente" style="width: {sentePct}%"></div>
+          </div>
+        </div>
+      {/if}
 
       <!-- Top player's captured hand (駒台) -->
       <div class="hand-tray" class:active-turn={game.turn === topSide && game.status === "playing"}>
@@ -895,6 +1143,32 @@
         ] as [sr, sc]}
           <circle cx={PAD_LEFT + sc * CELL} cy={PAD_TOP + sr * CELL} r="3.2" fill="#4a2f15" />
         {/each}
+
+        {#if hintMove}
+          {#if hintMove.from}
+            <rect
+              x={cellX(hintMove.from[1]) + 2}
+              y={cellY(hintMove.from[0]) + 2}
+              width={CELL - 4}
+              height={CELL - 4}
+              fill="rgba(16, 185, 129, 0.16)"
+              stroke="#10b981"
+              stroke-width="2.5"
+              stroke-dasharray="5 3"
+              pointer-events="none"
+            />
+          {/if}
+          <rect
+            x={cellX(hintMove.to[1]) + 2}
+            y={cellY(hintMove.to[0]) + 2}
+            width={CELL - 4}
+            height={CELL - 4}
+            fill="rgba(16, 185, 129, 0.22)"
+            stroke="#10b981"
+            stroke-width="2.5"
+            pointer-events="none"
+          />
+        {/if}
 
         <!-- Cells & Pieces -->
         {#each Array(9) as _, r}
@@ -1779,5 +2053,118 @@
     color: #ffffff;
     font-weight: 700;
     opacity: 1;
+  }
+
+  /* Shogi NNUE Bar & Eval Bar */
+  .nn-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 8px 14px;
+    margin-bottom: 0;
+  }
+
+  .nn-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .nn-badge {
+    font-size: 12px;
+    font-weight: 600;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+    white-space: nowrap;
+  }
+
+  .nn-badge.nn-active {
+    background: var(--primary-soft);
+    color: var(--primary);
+    border-color: var(--primary);
+  }
+
+  .nn-desc {
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+
+  .nn-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .progress-track {
+    width: 100%;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    background: var(--primary);
+    transition: width 0.18s ease;
+  }
+
+  .error-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 14px;
+    margin-bottom: 0;
+    border-color: rgba(239, 68, 68, 0.45);
+    background: rgba(239, 68, 68, 0.08);
+    color: #dc2626;
+    font-size: 12.5px;
+  }
+
+  .eval-bar-wrap {
+    width: 100%;
+    max-width: 540px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .eval-labels {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .eval-lead {
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .winrate-track {
+    width: 100%;
+    height: 7px;
+    border-radius: 999px;
+    background: #e2e8f0;
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+
+  .winrate-sente {
+    height: 100%;
+    background: #1e293b;
+    transition: width 0.25s ease;
   }
 </style>

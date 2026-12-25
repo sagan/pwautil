@@ -46,6 +46,17 @@
     importXiangqiText,
     snapshotToXiangqiFen,
   } from "./formats";
+  import {
+    checkPikafishCacheStatus,
+    getLoadedPikafishInfo,
+    loadPikafishEngine,
+    searchPikafishMove,
+    type PikafishBackend,
+    type PikafishCacheStatus,
+    type PikafishProgress,
+    type PikafishSearchResult,
+    type XiangqiAiEngineType,
+  } from "./pikafish-ai";
 
   const TOOL_ID = "xiangqi" as const;
 
@@ -56,6 +67,20 @@
   let selected = $state<[number, number] | null>(null);
   let flipped = $state(false);
   let aiThinking = $state(false);
+  let analyzing = $state(false);
+  let hintMove = $state<XiangqiMove | null>(null);
+
+  // Pikafish (KuihuaFish) NNUE WASM AI state
+  let aiEngine = $state<XiangqiAiEngineType>("local");
+  let nnLoaded = $state(false);
+  let nnLoading = $state(false);
+  let nnBackend = $state<PikafishBackend>("wasm");
+  let nnProgress = $state<PikafishProgress | null>(null);
+  let nnError = $state<string | null>(null);
+  let cacheStatus = $state<PikafishCacheStatus | null>(null);
+  let lastEval = $state<PikafishSearchResult | null>(null);
+  let loadAbort: AbortController | null = null;
+  let aiRequestSeq = 0;
 
   // Replay & Timeline state
   let replaying = $state(false);
@@ -142,8 +167,28 @@
     return s.turn === "r" ? t("game.xiangqi.redTurn") : t("game.xiangqi.blackTurn");
   }
 
+  function formatBytes(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function formatNodes(n: number): string {
+    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+    if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+    return String(n);
+  }
+
+  function formatEvalCp(cpRed: number): string {
+    const val = cpRed / 100;
+    return `${val >= 0 ? "+" : ""}${val.toFixed(2)}`;
+  }
+
   function buildMeta(s: XiangqiState) {
-    const modeStr = s.mode === "ai" ? `AI (${t(`game.ai.${s.difficulty}`)})` : t("game.mode.pvp");
+    const modeStr =
+      s.mode === "ai"
+        ? `${aiEngine === "pikafish" && nnLoaded ? "Pikafish" : "AI"} (${t(`game.ai.${s.difficulty}`)})`
+        : t("game.mode.pvp");
     return {
       summary: `${t("tool.xiangqi.name")} · ${modeStr} · ${statusSummary(s)}`,
       inputPreview: `${t("game.moves")}: ${getTotalXiangqiMoves(s)}`,
@@ -164,11 +209,70 @@
   }
 
   function cancelAi() {
+    aiRequestSeq++;
     if (aiTimer) {
       clearTimeout(aiTimer);
       aiTimer = null;
     }
     aiThinking = false;
+    analyzing = false;
+  }
+
+  function cancelModelLoad() {
+    if (loadAbort) {
+      loadAbort.abort();
+      loadAbort = null;
+    }
+    nnLoading = false;
+    nnProgress = null;
+  }
+
+  async function refreshCacheStatus() {
+    cacheStatus = await checkPikafishCacheStatus();
+  }
+
+  async function handleLoadPikafish() {
+    if (nnLoading) return;
+    nnError = null;
+    nnLoading = true;
+    loadAbort = new AbortController();
+    try {
+      const info = await loadPikafishEngine((p) => {
+        nnProgress = p;
+      }, loadAbort.signal);
+      nnBackend = info.backend;
+      nnLoaded = true;
+      aiEngine = "pikafish";
+      await refreshCacheStatus();
+      maybeTriggerAi();
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === "AbortError")) {
+        nnError = err instanceof Error ? err.message : String(err);
+      }
+    } finally {
+      nnLoading = false;
+      loadAbort = null;
+    }
+  }
+
+  async function handleAnalyzePosition(deep = true) {
+    if (aiThinking || analyzing || game.status !== "playing") return;
+    if (!nnLoaded || aiEngine !== "pikafish") return;
+    const snap = $state.snapshot(game);
+    const reqSeq = ++aiRequestSeq;
+    analyzing = true;
+    nnError = null;
+    try {
+      const res = await searchPikafishMove(snap, "master", deep ? 1500 : 600);
+      if (reqSeq !== aiRequestSeq) return;
+      hintMove = res.move;
+      lastEval = res;
+    } catch (err) {
+      if (reqSeq !== aiRequestSeq) return;
+      nnError = err instanceof Error ? err.message : String(err);
+    } finally {
+      if (reqSeq === aiRequestSeq) analyzing = false;
+    }
   }
 
   function stopReplay() {
@@ -211,13 +315,48 @@
     if (game.mode !== "ai" || game.status !== "playing") return;
     if (game.turn === game.playerSide) return;
 
+    const reqSeq = ++aiRequestSeq;
     aiThinking = true;
+
+    if (aiEngine === "pikafish" && nnLoaded) {
+      const snap = $state.snapshot(game);
+      void searchPikafishMove(snap, snap.difficulty)
+        .then((res) => {
+          if (reqSeq !== aiRequestSeq) return;
+          aiThinking = false;
+          lastEval = res;
+          hintMove = null;
+          const next = makeXiangqiMove(game, res.move);
+          game = next;
+          playXiangqiMoveSound(res.move, next);
+          scheduleSave(game.status !== "playing");
+          void scrollActiveMoveIntoView();
+        })
+        .catch((err) => {
+          if (reqSeq !== aiRequestSeq) return;
+          nnError = err instanceof Error ? err.message : String(err);
+          const best = findBestXiangqiMove(snap.board, snap.turn, snap.difficulty);
+          aiThinking = false;
+          if (best) {
+            hintMove = null;
+            const next = makeXiangqiMove(game, best);
+            game = next;
+            playXiangqiMoveSound(best, next);
+            scheduleSave(game.status !== "playing");
+            void scrollActiveMoveIntoView();
+          }
+        });
+      return;
+    }
+
     aiTimer = setTimeout(() => {
+      if (reqSeq !== aiRequestSeq) return;
       const snap = $state.snapshot(game);
       const best = findBestXiangqiMove(snap.board, snap.turn, snap.difficulty);
       aiThinking = false;
       aiTimer = null;
       if (best) {
+        hintMove = null;
         const next = makeXiangqiMove(game, best);
         game = next;
         playXiangqiMoveSound(best, next);
@@ -235,6 +374,8 @@
     stopReplay();
     cancelAi();
     selected = null;
+    hintMove = null;
+    lastEval = null;
     flipped = mode === "ai" && playerSide === "b";
     const session = startNewGameSessionId(TOOL_ID);
     docId = session.docId;
@@ -549,6 +690,14 @@
   }
 
   onMount(async () => {
+    const activeInfo = getLoadedPikafishInfo();
+    if (activeInfo.loaded) {
+      nnLoaded = true;
+      nnBackend = activeInfo.backend;
+      aiEngine = "pikafish";
+    }
+    void refreshCacheStatus();
+
     const loaded = await loadOrCreateGameSession(
       TOOL_ID,
       () => createNewXiangqi("ai", "medium", "r"),
@@ -566,6 +715,7 @@
   onDestroy(() => {
     stopReplay();
     cancelAi();
+    cancelModelLoad();
     if (toastTimer) clearTimeout(toastTimer);
     if (saveTimer) {
       clearTimeout(saveTimer);
@@ -652,6 +802,78 @@
     </div>
   </div>
 
+  <!-- Pikafish (KuihuaFish) NNUE WASM AI Bar -->
+  <div class="panel nn-bar">
+    <div class="nn-left">
+      <span class="nn-badge" class:nn-active={aiEngine === "pikafish" && nnLoaded}>
+        {aiEngine === "pikafish" && nnLoaded
+          ? `Pikafish NNUE · ${nnBackend === "wasm-simd" ? "WASM SIMD" : "WASM"}`
+          : t("game.xiangqi.engineLocal")}
+      </span>
+      <span class="nn-desc">
+        {#if nnLoading && nnProgress}
+          {nnProgress.phase === "initializing"
+            ? t("game.xiangqi.nnInitializing")
+            : `${t("game.xiangqi.nnDownloading")} ${nnProgress.currentFile} (${nnProgress.percent}% · ${formatBytes(nnProgress.loadedBytes)}/${formatBytes(nnProgress.totalBytes)})`}
+        {:else if nnLoaded}
+          {t("game.xiangqi.nnReadyDesc")}
+        {:else}
+          {t("game.xiangqi.nnPromoDesc")}
+        {/if}
+      </span>
+    </div>
+
+    <div class="nn-controls">
+      {#if nnLoading}
+        <button type="button" class="btn btn-sm" onclick={cancelModelLoad}>
+          {t("common.cancel")}
+        </button>
+      {:else if nnLoaded}
+        <button
+          type="button"
+          class="btn btn-sm {aiEngine === 'pikafish' ? 'btn-primary' : ''}"
+          onclick={() => {
+            aiEngine = aiEngine === "pikafish" ? "local" : "pikafish";
+            maybeTriggerAi();
+          }}
+        >
+          {aiEngine === "pikafish" ? t("game.xiangqi.usePikafish") : t("game.xiangqi.useLocal")}
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm"
+          onclick={() => void handleAnalyzePosition(true)}
+          disabled={aiThinking || analyzing || game.status !== "playing" || aiEngine !== "pikafish"}
+        >
+          {t("game.xiangqi.deepAnalyze")}
+        </button>
+      {:else}
+        <button
+          type="button"
+          class="btn btn-sm btn-primary"
+          onclick={() => void handleLoadPikafish()}
+        >
+          {cacheStatus?.cached
+            ? t("game.xiangqi.enablePikafish")
+            : t("game.xiangqi.loadPikafish")}
+        </button>
+      {/if}
+    </div>
+  </div>
+
+  {#if nnLoading && nnProgress}
+    <div class="progress-track">
+      <div class="progress-fill" style="width: {nnProgress.percent}%"></div>
+    </div>
+  {/if}
+
+  {#if nnError}
+    <div class="panel error-banner">
+      <span>{t("game.xiangqi.nnError")}: {nnError}</span>
+      <button type="button" class="btn btn-sm" onclick={() => (nnError = null)}>×</button>
+    </div>
+  {/if}
+
   <div class="xq-layout">
     <div
       class="panel board-panel"
@@ -686,7 +908,7 @@
 
       <div class="status-bar">
         <span class="turn-indicator" class:in-check={game.inCheck}>
-          {#if aiThinking}
+          {#if aiThinking || analyzing}
             {t("game.aiThinking")}
           {:else if toastMsg}
             <span class="toast-msg">{toastMsg}</span>
@@ -705,6 +927,32 @@
           {/if}
         </span>
       </div>
+
+      <!-- Pikafish Winrate & Eval Bar -->
+      {#if lastEval}
+        {@const redPct = Math.round(lastEval.winrateRed * 1000) / 10}
+        {@const blackPct = Math.round((1 - lastEval.winrateRed) * 1000) / 10}
+        {@const cpRed = game.turn === "r" ? lastEval.evalCp : -lastEval.evalCp}
+        <div class="eval-bar-wrap">
+          <div class="eval-labels">
+            <span class="eval-red">红 {redPct.toFixed(1)}%</span>
+            <span class="eval-lead">
+              {#if lastEval.mateIn !== null}
+                M{Math.abs(lastEval.mateIn)}
+              {:else}
+                {formatEvalCp(cpRed)}
+              {/if}
+              · D{lastEval.depth}{lastEval.selDepth > lastEval.depth ? `-${lastEval.selDepth}` : ""}
+              · {formatNodes(lastEval.nodes)}n
+              · {lastEval.durationMs}ms
+            </span>
+            <span>黑 {blackPct.toFixed(1)}%</span>
+          </div>
+          <div class="winrate-track">
+            <div class="winrate-red" style="width: {redPct}%"></div>
+          </div>
+        </div>
+      {/if}
 
       <svg class="xq-svg" viewBox="0 0 {W} {H}" role="img" aria-label={t("tool.xiangqi.name")}>
         <rect x="0" y="0" width={W} height={H} rx="12" fill="#e6c38d" stroke="#8b5a2b" stroke-width="4" />
@@ -766,6 +1014,26 @@
           />
         {/if}
 
+        {#if hintMove}
+          <circle
+            cx={toX(hintMove.from[1])}
+            cy={toY(hintMove.from[0])}
+            r="26"
+            fill="none"
+            stroke="#10b981"
+            stroke-width="3"
+            stroke-dasharray="5 3"
+          />
+          <circle
+            cx={toX(hintMove.to[1])}
+            cy={toY(hintMove.to[0])}
+            r="26"
+            fill="none"
+            stroke="#10b981"
+            stroke-width="3"
+          />
+        {/if}
+
         <!-- Interactive grid points & pieces -->
         {#each Array(10) as _, r}
           {#each Array(9) as _, c}
@@ -776,7 +1044,13 @@
             {@const isTarget = targetMap.has(`${r},${c}`)}
             <!-- svelte-ignore a11y_click_events_have_key_events -->
             <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <g class="point-group" onclick={() => handlePointClick(r, c)}>
+            <g
+              class="point-group"
+              onclick={() => {
+                hintMove = null;
+                handlePointClick(r, c);
+              }}
+            >
               <rect x={x - CELL / 2} y={y - CELL / 2} width={CELL} height={CELL} fill="transparent" />
 
               {#if piece}
@@ -1484,5 +1758,123 @@
     color: #ffffff;
     font-weight: 700;
     opacity: 1;
+  }
+
+  /* Pikafish NNUE Bar & Eval Bar */
+  .nn-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 8px 14px;
+    margin-bottom: 0;
+  }
+
+  .nn-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .nn-badge {
+    font-size: 12px;
+    font-weight: 600;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+    white-space: nowrap;
+  }
+
+  .nn-badge.nn-active {
+    background: var(--primary-soft);
+    color: var(--primary);
+    border-color: var(--primary);
+  }
+
+  .nn-desc {
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+
+  .nn-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .progress-track {
+    width: 100%;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    background: var(--primary);
+    transition: width 0.18s ease;
+  }
+
+  .error-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 14px;
+    margin-bottom: 0;
+    border-color: rgba(239, 68, 68, 0.45);
+    background: rgba(239, 68, 68, 0.08);
+    color: #dc2626;
+    font-size: 12.5px;
+  }
+
+  .eval-bar-wrap {
+    width: 100%;
+    max-width: 520px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .eval-labels {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .eval-red {
+    color: #dc2626;
+    font-weight: 600;
+  }
+
+  .eval-lead {
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .winrate-track {
+    width: 100%;
+    height: 7px;
+    border-radius: 999px;
+    background: #1e293b;
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+
+  .winrate-red {
+    height: 100%;
+    background: #dc2626;
+    transition: width 0.25s ease;
   }
 </style>
