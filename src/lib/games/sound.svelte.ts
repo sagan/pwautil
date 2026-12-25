@@ -227,6 +227,19 @@ export function playCardDealSound(): void {
   playNoiseBurst(ctx, now, 0.055, "bandpass", 2800 * jitter, 0.9, 0.13);
 }
 
+/** Staggered multi-card dealing riffle for new games or Spider deals */
+export function playDealBurstSound(count = 4): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  const n = Math.min(Math.max(1, count), 6);
+  for (let i = 0; i < n; i++) {
+    const t0 = now + i * 0.055;
+    const jitter = 0.92 + Math.random() * 0.16;
+    playNoiseBurst(ctx, t0, 0.042, "bandpass", 2600 * jitter, 1.0, 0.095);
+  }
+}
+
 /** Multi-click wooden dice rattle for Backgammon */
 export function playDiceSound(): void {
   const ctx = getAudioContext();

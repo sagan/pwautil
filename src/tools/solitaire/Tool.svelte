@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
+  import "../../lib/games/card-animations.css";
+  import CardDragOverlay from "../../lib/games/CardDragOverlay.svelte";
   import { getRankLabel, getSuitColor, SUIT_SYMBOL, type Card } from "../../lib/games/cards";
   import {
     formatDuration,
@@ -7,11 +9,14 @@
     persistGameSession,
     startNewGameSessionId,
   } from "../../lib/games/game-session";
+  import GameRulesModal, { type RuleSection } from "../../lib/games/GameRulesModal.svelte";
   import GameToolbarControls from "../../lib/games/GameToolbarControls.svelte";
+  import { DRAG_THRESHOLD_PX, findDropTargetAt } from "../../lib/games/pointer-drag";
   import {
     playCardDealSound,
     playCardSound,
     playClearSound,
+    playDealBurstSound,
     playSelectSound,
     playUndoSound,
     playWinSound,
@@ -37,21 +42,101 @@
 
   const TOOL_ID = "solitaire" as const;
 
+  interface PointerDragState {
+    source: SolitaireSource;
+    cards: Card[];
+    startX: number;
+    startY: number;
+    x: number;
+    y: number;
+    offsetX: number;
+    offsetY: number;
+    cardWidth: number;
+    cardHeight: number;
+    active: boolean;
+    hoverTarget: string | null;
+  }
+
   let game = $state<SolitaireState>(createNewSolitaire(1));
   let docId = $state<string>("");
   let createdAt = Date.now();
   let initialized = $state(false);
   let selected = $state<SolitaireSource | null>(null);
   let hint = $state<SolitaireHint | null>(null);
-  let dragSource = $state<SolitaireSource | null>(null);
   let autoCompleting = $state(false);
+
+  // Animations & pointer drag state
+  let dealAnimating = $state(false);
+  let dealEpoch = $state(0);
+  let flippedIds = $state<Set<string>>(new Set());
+  let landedIds = $state<Set<string>>(new Set());
+  let drag = $state<PointerDragState | null>(null);
+  let suppressClickUntil = 0;
 
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let tickTimer: ReturnType<typeof setInterval> | null = null;
   let autoTimer: ReturnType<typeof setInterval> | null = null;
+  let dealAnimTimer: ReturnType<typeof setTimeout> | null = null;
+  let fxTimer: ReturnType<typeof setTimeout> | null = null;
 
   let showAutoComplete = $derived(canAutoComplete(game));
   let completedCards = $derived(foundationCount(game));
+  let ruleSections = $derived<RuleSection[]>([
+    {
+      heading: t("game.rules.objective"),
+      items: [t("game.solitaire.rules.obj1")],
+    },
+    {
+      heading: t("game.rules.gameplay"),
+      items: [
+        t("game.solitaire.rules.play1"),
+        t("game.solitaire.rules.play2"),
+        t("game.solitaire.rules.play3"),
+        t("game.solitaire.rules.play4"),
+      ],
+    },
+    {
+      heading: t("game.rules.scoring"),
+      items: [t("game.solitaire.rules.score1")],
+    },
+  ]);
+
+  function triggerDealAnimation() {
+    dealEpoch += 1;
+    dealAnimating = true;
+    if (dealAnimTimer) clearTimeout(dealAnimTimer);
+    dealAnimTimer = setTimeout(() => {
+      dealAnimating = false;
+    }, 950);
+  }
+
+  function flashCardEffects(prev: SolitaireState, next: SolitaireState, extraLanded: string[] = []) {
+    const newlyFlipped = new Set<string>();
+    for (let p = 0; p < 7; p++) {
+      const prevCol = prev.tableau[p];
+      const nextCol = next.tableau[p];
+      for (const c of nextCol) {
+        if (!c.faceUp) continue;
+        const old = prevCol.find((oc) => oc.id === c.id);
+        if (old && !old.faceUp) newlyFlipped.add(c.id);
+      }
+    }
+    const newlyLanded = new Set<string>(extraLanded);
+    for (let f = 0; f < 4; f++) {
+      const top = next.foundations[f][next.foundations[f].length - 1];
+      const oldTop = prev.foundations[f][prev.foundations[f].length - 1];
+      if (top && top.id !== oldTop?.id) newlyLanded.add(top.id);
+    }
+    flippedIds = newlyFlipped;
+    landedIds = newlyLanded;
+    if (fxTimer) clearTimeout(fxTimer);
+    if (newlyFlipped.size > 0 || newlyLanded.size > 0) {
+      fxTimer = setTimeout(() => {
+        flippedIds = new Set();
+        landedIds = new Set();
+      }, 340);
+    }
+  }
 
   function buildMeta(s: SolitaireState) {
     const modeLabel = s.drawMode === 3 ? t("game.solitaire.draw3") : t("game.solitaire.draw1");
@@ -82,17 +167,22 @@
     stopAutoComplete();
     selected = null;
     hint = null;
+    drag = null;
     const session = startNewGameSessionId(TOOL_ID);
     docId = session.docId;
     createdAt = session.createdAt;
     game = createNewSolitaire(mode);
+    triggerDealAnimation();
+    playDealBurstSound(5);
     scheduleSave(true);
   }
 
   function applyState(next: SolitaireState | null) {
     if (!next) return;
-    const prevFound = foundationCount(game);
+    const prev = game;
+    const prevFound = foundationCount(prev);
     const nextFound = foundationCount(next);
+    flashCardEffects(prev, next);
     game = next;
     selected = null;
     hint = null;
@@ -106,7 +196,13 @@
     if (autoCompleting) return;
     selected = null;
     hint = null;
-    game = drawFromStock(game);
+    const prev = game;
+    const next = drawFromStock(prev);
+    const newWasteTop = next.waste[next.waste.length - 1];
+    const oldWasteTop = prev.waste[prev.waste.length - 1];
+    const extra = newWasteTop && newWasteTop.id !== oldWasteTop?.id ? [newWasteTop.id] : [];
+    flashCardEffects(prev, next, extra);
+    game = next;
     playCardDealSound();
     scheduleSave();
   }
@@ -136,6 +232,16 @@
     return false;
   }
 
+  function isDraggingSource(src: SolitaireSource): boolean {
+    if (!drag?.active || drag.source.zone !== src.zone) return false;
+    if (drag.source.zone === "waste") return true;
+    if (drag.source.zone === "foundation" && src.zone === "foundation") return drag.source.pile === src.pile;
+    if (drag.source.zone === "tableau" && src.zone === "tableau") {
+      return drag.source.pile === src.pile && src.index >= drag.source.index;
+    }
+    return false;
+  }
+
   function isHintedSource(src: SolitaireSource | { zone: "stock" }): boolean {
     if (!hint) return false;
     if (hint.source.zone !== src.zone) return false;
@@ -152,8 +258,92 @@
     return hint.target.pile === target.pile;
   }
 
+  function parseDropTarget(id: string | null): SolitaireTarget | null {
+    if (!id) return null;
+    if (id.startsWith("foundation-")) {
+      const pile = Number(id.slice("foundation-".length));
+      if (!Number.isNaN(pile)) return { zone: "foundation", pile };
+    }
+    if (id.startsWith("tableau-")) {
+      const pile = Number(id.slice("tableau-".length));
+      if (!Number.isNaN(pile)) return { zone: "tableau", pile };
+    }
+    return null;
+  }
+
+  function getCardsForSource(src: SolitaireSource): Card[] {
+    if (src.zone === "waste") {
+      return game.waste.length > 0 ? [game.waste[game.waste.length - 1]] : [];
+    }
+    if (src.zone === "foundation") {
+      const pile = game.foundations[src.pile];
+      return pile.length > 0 ? [pile[pile.length - 1]] : [];
+    }
+    return game.tableau[src.pile].slice(src.index);
+  }
+
+  function startPointerDrag(e: PointerEvent, src: SolitaireSource) {
+    if (autoCompleting || game.won || e.button !== 0) return;
+    const cards = getCardsForSource(src);
+    if (cards.length === 0) return;
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    drag = {
+      source: src,
+      cards,
+      startX: e.clientX,
+      startY: e.clientY,
+      x: e.clientX,
+      y: e.clientY,
+      offsetX: e.clientX - rect.left,
+      offsetY: e.clientY - rect.top,
+      cardWidth: rect.width || 80,
+      cardHeight: rect.height || 112,
+      active: false,
+      hoverTarget: null,
+    };
+  }
+
+  function handleWindowPointerMove(e: PointerEvent) {
+    if (!drag) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (!drag.active) {
+      if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+      drag.active = true;
+      selected = drag.source;
+      hint = null;
+    }
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    const targetId = findDropTargetAt(e.clientX, e.clientY);
+    const parsed = parseDropTarget(targetId);
+    if (parsed && moveCards(game, drag.source, parsed)) {
+      drag.hoverTarget = targetId;
+    } else {
+      drag.hoverTarget = null;
+    }
+  }
+
+  function handleWindowPointerUp(e: PointerEvent) {
+    if (!drag) return;
+    const current = drag;
+    drag = null;
+    if (!current.active) return;
+    suppressClickUntil = Date.now() + 120;
+    const targetId = findDropTargetAt(e.clientX, e.clientY);
+    const parsed = parseDropTarget(targetId);
+    if (parsed) {
+      const moved = moveCards(game, current.source, parsed);
+      if (moved) {
+        applyState(moved);
+        return;
+      }
+    }
+    selected = null;
+  }
+
   function handleWasteClick() {
-    if (autoCompleting || game.waste.length === 0) return;
+    if (Date.now() < suppressClickUntil || autoCompleting || game.waste.length === 0) return;
     if (selected?.zone === "waste") {
       selected = null;
       return;
@@ -168,7 +358,7 @@
   }
 
   function handleFoundationClick(pile: number) {
-    if (autoCompleting) return;
+    if (Date.now() < suppressClickUntil || autoCompleting) return;
     if (selected) {
       const moved = moveCards(game, selected, { zone: "foundation", pile });
       if (moved) {
@@ -188,7 +378,7 @@
   }
 
   function handleTableauClick(pile: number, index: number) {
-    if (autoCompleting) return;
+    if (Date.now() < suppressClickUntil || autoCompleting) return;
     const col = game.tableau[pile];
     if (selected) {
       const moved = moveCards(game, selected, { zone: "tableau", pile });
@@ -216,22 +406,6 @@
     applyState(tryAutoMoveToFoundation(game, { zone: "tableau", pile, index }));
   }
 
-  function handleDragStart(e: DragEvent, src: SolitaireSource) {
-    if (autoCompleting) return;
-    dragSource = src;
-    selected = src;
-    e.dataTransfer?.setData("text/plain", JSON.stringify(src));
-    if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
-  }
-
-  function handleDrop(e: DragEvent, target: SolitaireTarget) {
-    e.preventDefault();
-    if (dragSource) {
-      applyState(moveCards(game, dragSource, target));
-    }
-    dragSource = null;
-  }
-
   function stopAutoComplete() {
     autoCompleting = false;
     if (autoTimer) {
@@ -246,6 +420,7 @@
     autoTimer = setInterval(() => {
       const next = stepAutoComplete(game);
       if (next) {
+        flashCardEffects(game, next);
         game = next;
         if (next.won) {
           playWinSound();
@@ -272,6 +447,7 @@
     game = loaded.state;
     initialized = true;
     if (!loaded.restored) {
+      triggerDealAnimation();
       scheduleSave(true);
     }
 
@@ -286,6 +462,8 @@
   onDestroy(() => {
     stopAutoComplete();
     if (tickTimer) clearInterval(tickTimer);
+    if (dealAnimTimer) clearTimeout(dealAnimTimer);
+    if (fxTimer) clearTimeout(fxTimer);
     if (saveTimer) {
       clearTimeout(saveTimer);
       scheduleSave(true);
@@ -297,6 +475,12 @@
     return drawMode === 3 ? waste.slice(-3) : waste.slice(-1);
   }
 </script>
+
+<svelte:window
+  onpointermove={handleWindowPointerMove}
+  onpointerup={handleWindowPointerUp}
+  onpointercancel={handleWindowPointerUp}
+/>
 
 <div class="game-shell">
   <div class="panel toolbar game-toolbar">
@@ -341,6 +525,11 @@
       <button type="button" class="btn btn-sm btn-primary" onclick={() => startNewGame(game.drawMode)}>
         {t("game.newGame")}
       </button>
+      <GameRulesModal
+        title={t("tool.solitaire.name")}
+        summary={t("game.solitaire.rules.summary")}
+        sections={ruleSections}
+      />
       <GameToolbarControls />
     </div>
   </div>
@@ -384,11 +573,13 @@
               <!-- svelte-ignore a11y_no_static_element_interactions -->
               <div
                 class="playing-card waste-card {getSuitColor(card.suit)}"
+                class:card-draggable={isTop}
                 class:selected={isTop && isSelectedSource({ zone: "waste" })}
+                class:dragging-origin={isTop && isDraggingSource({ zone: "waste" })}
                 class:hint-ring={isTop && isHintedSource({ zone: "waste" })}
+                class:card-land-anim={landedIds.has(card.id)}
                 style="left: calc({idx} * var(--waste-step, 22px)); z-index: {idx + 1};"
-                draggable={isTop}
-                ondragstart={(e) => isTop && handleDragStart(e, { zone: "waste" })}
+                onpointerdown={(e) => isTop && startPointerDrag(e, { zone: "waste" })}
                 onclick={() => isTop && handleWasteClick()}
                 ondblclick={() => isTop && handleWasteDblClick()}
               >
@@ -411,16 +602,17 @@
           <div
             class="card-slot foundation-slot"
             class:hint-ring={isHintedTarget({ zone: "foundation", pile: fIdx })}
+            class:drop-hover-valid={drag?.active && drag.hoverTarget === `foundation-${fIdx}`}
+            data-drop-target="foundation-{fIdx}"
             onclick={() => handleFoundationClick(fIdx)}
-            ondragover={(e) => e.preventDefault()}
-            ondrop={(e) => handleDrop(e, { zone: "foundation", pile: fIdx })}
           >
             {#if top}
               <div
-                class="playing-card {getSuitColor(top.suit)}"
+                class="playing-card card-draggable {getSuitColor(top.suit)}"
                 class:selected={isSelectedSource({ zone: "foundation", pile: fIdx })}
-                draggable="true"
-                ondragstart={(e) => handleDragStart(e, { zone: "foundation", pile: fIdx })}
+                class:dragging-origin={isDraggingSource({ zone: "foundation", pile: fIdx })}
+                class:card-land-anim={landedIds.has(top.id)}
+                onpointerdown={(e) => startPointerDrag(e, { zone: "foundation", pile: fIdx })}
               >
                 <div class="card-corner top">
                   <span>{getRankLabel(top.rank)}</span>
@@ -436,58 +628,76 @@
       </div>
     </div>
 
-    <div class="tableau-row">
-      {#each game.tableau as pile, colIdx}
-        <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div
-          class="tableau-col"
-          class:hint-col={isHintedTarget({ zone: "tableau", pile: colIdx })}
-          ondragover={(e) => e.preventDefault()}
-          ondrop={(e) => handleDrop(e, { zone: "tableau", pile: colIdx })}
-          onclick={(e) => {
-            if (e.target === e.currentTarget) handleTableauClick(colIdx, -1);
-          }}
-        >
-          {#if pile.length === 0}
-            <div class="card-slot empty-slot" onclick={() => handleTableauClick(colIdx, -1)}>
-              <span class="slot-icon">K</span>
-            </div>
-          {:else}
-            {#each pile as card, cardIdx (card.id)}
-              {@const prevCards = pile.slice(0, cardIdx)}
-              {@const upCount = prevCards.filter((c) => c.faceUp).length}
-              {@const downCount = prevCards.length - upCount}
-              <div
-                class="playing-card stacked-card {card.faceUp ? getSuitColor(card.suit) : 'face-down'}"
-                class:selected={card.faceUp && isSelectedSource({ zone: "tableau", pile: colIdx, index: cardIdx })}
-                class:hint-ring={card.faceUp && isHintedSource({ zone: "tableau", pile: colIdx, index: cardIdx })}
-                style="top: calc({upCount} * var(--card-step, 26px) + {downCount} * var(--card-down-step, 12px)); z-index: {cardIdx + 1};"
-                draggable={card.faceUp}
-                ondragstart={(e) => card.faceUp && handleDragStart(e, { zone: "tableau", pile: colIdx, index: cardIdx })}
-                onclick={(e) => {
-                  e.stopPropagation();
-                  handleTableauClick(colIdx, cardIdx);
-                }}
-                ondblclick={(e) => {
-                  e.stopPropagation();
-                  handleTableauDblClick(colIdx, cardIdx);
-                }}
-              >
-                {#if card.faceUp}
-                  <div class="card-corner top">
-                    <span>{getRankLabel(card.rank)}</span>
-                    <span>{SUIT_SYMBOL[card.suit]}</span>
-                  </div>
-                  <div class="card-center">{SUIT_SYMBOL[card.suit]}</div>
-                {/if}
+    {#key dealEpoch}
+      <div class="tableau-row">
+        {#each game.tableau as pile, colIdx}
+          <!-- svelte-ignore a11y_click_events_have_key_events -->
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div
+            class="tableau-col"
+            class:hint-col={isHintedTarget({ zone: "tableau", pile: colIdx })}
+            class:drop-hover-valid-col={drag?.active && drag.hoverTarget === `tableau-${colIdx}`}
+            data-drop-target="tableau-{colIdx}"
+            onclick={(e) => {
+              if (e.target === e.currentTarget) handleTableauClick(colIdx, -1);
+            }}
+          >
+            {#if pile.length === 0}
+              <div class="card-slot empty-slot" onclick={() => handleTableauClick(colIdx, -1)}>
+                <span class="slot-icon">K</span>
               </div>
-            {/each}
-          {/if}
-        </div>
-      {/each}
-    </div>
+            {:else}
+              {#each pile as card, cardIdx (card.id)}
+                {@const prevCards = pile.slice(0, cardIdx)}
+                {@const upCount = prevCards.filter((c) => c.faceUp).length}
+                {@const downCount = prevCards.length - upCount}
+                <div
+                  class="playing-card stacked-card {card.faceUp ? getSuitColor(card.suit) : 'face-down'}"
+                  class:card-draggable={card.faceUp}
+                  class:card-deal-anim={dealAnimating}
+                  class:card-flip-anim={flippedIds.has(card.id)}
+                  class:selected={card.faceUp && isSelectedSource({ zone: "tableau", pile: colIdx, index: cardIdx })}
+                  class:dragging-origin={card.faceUp && isDraggingSource({ zone: "tableau", pile: colIdx, index: cardIdx })}
+                  class:hint-ring={card.faceUp && isHintedSource({ zone: "tableau", pile: colIdx, index: cardIdx })}
+                  style="top: calc({upCount} * var(--card-step, 26px) + {downCount} * var(--card-down-step, 12px)); z-index: {cardIdx + 1}; --deal-idx: {cardIdx * 7 + colIdx};"
+                  onpointerdown={(e) => card.faceUp && startPointerDrag(e, { zone: "tableau", pile: colIdx, index: cardIdx })}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    handleTableauClick(colIdx, cardIdx);
+                  }}
+                  ondblclick={(e) => {
+                    e.stopPropagation();
+                    handleTableauDblClick(colIdx, cardIdx);
+                  }}
+                >
+                  {#if card.faceUp}
+                    <div class="card-corner top">
+                      <span>{getRankLabel(card.rank)}</span>
+                      <span>{SUIT_SYMBOL[card.suit]}</span>
+                    </div>
+                    <div class="card-center">{SUIT_SYMBOL[card.suit]}</div>
+                  {/if}
+                </div>
+              {/each}
+            {/if}
+          </div>
+        {/each}
+      </div>
+    {/key}
   </div>
+
+  {#if drag?.active}
+    <CardDragOverlay
+      cards={drag.cards}
+      x={drag.x}
+      y={drag.y}
+      offsetX={drag.offsetX}
+      offsetY={drag.offsetY}
+      cardWidth={drag.cardWidth}
+      cardHeight={drag.cardHeight}
+      stackStep={24}
+    />
+  {/if}
 </div>
 
 <style>
@@ -590,6 +800,7 @@
     justify-content: center;
     padding: 0;
     position: relative;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
   }
 
   .slot-icon {
@@ -611,7 +822,12 @@
     flex-direction: column;
     justify-content: space-between;
     padding: 5px 6px;
-    transition: transform 0.1s ease, box-shadow 0.1s ease;
+    transition: transform 0.12s ease, box-shadow 0.12s ease;
+  }
+
+  .playing-card.card-draggable:hover:not(.selected) {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 12px rgba(0, 0, 0, 0.34);
   }
 
   .playing-card.red {

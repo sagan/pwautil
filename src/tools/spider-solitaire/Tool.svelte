@@ -1,17 +1,21 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { getRankLabel, getSuitColor, SUIT_SYMBOL } from "../../lib/games/cards";
+  import "../../lib/games/card-animations.css";
+  import CardDragOverlay from "../../lib/games/CardDragOverlay.svelte";
+  import { getRankLabel, getSuitColor, SUIT_SYMBOL, type Card } from "../../lib/games/cards";
   import {
     formatDuration,
     loadOrCreateGameSession,
     persistGameSession,
     startNewGameSessionId,
   } from "../../lib/games/game-session";
+  import GameRulesModal, { type RuleSection } from "../../lib/games/GameRulesModal.svelte";
   import GameToolbarControls from "../../lib/games/GameToolbarControls.svelte";
+  import { DRAG_THRESHOLD_PX, findDropTargetAt } from "../../lib/games/pointer-drag";
   import {
-    playCardDealSound,
     playCardSound,
     playClearSound,
+    playDealBurstSound,
     playErrorSound,
     playSelectSound,
     playUndoSound,
@@ -34,19 +38,90 @@
 
   const TOOL_ID = "spider-solitaire" as const;
 
+  interface PointerDragState {
+    col: number;
+    index: number;
+    cards: Card[];
+    startX: number;
+    startY: number;
+    x: number;
+    y: number;
+    offsetX: number;
+    offsetY: number;
+    cardWidth: number;
+    cardHeight: number;
+    active: boolean;
+    hoverCol: number | null;
+  }
+
   let game = $state<SpiderState>(createNewSpider(1));
   let docId = $state("");
   let createdAt = Date.now();
   let initialized = $state(false);
   let selected = $state<{ col: number; index: number } | null>(null);
-  let dragSource = $state<{ col: number; index: number } | null>(null);
   let hint = $state<SpiderHint | null>(null);
   let notice = $state("");
 
+  // Animation & pointer drag state
+  let dealAnimating = $state(false);
+  let dealEpoch = $state(0);
+  let dealtRowIds = $state<Map<string, number>>(new Map());
+  let flippedIds = $state<Set<string>>(new Set());
+  let drag = $state<PointerDragState | null>(null);
+  let suppressClickUntil = 0;
+
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let tickTimer: ReturnType<typeof setInterval> | null = null;
+  let dealAnimTimer: ReturnType<typeof setTimeout> | null = null;
+  let fxTimer: ReturnType<typeof setTimeout> | null = null;
 
   let dealsLeft = $derived(Math.ceil(game.stock.length / 10));
+  let ruleSections = $derived<RuleSection[]>([
+    {
+      heading: t("game.rules.objective"),
+      items: [t("game.spider.rules.obj1")],
+    },
+    {
+      heading: t("game.rules.gameplay"),
+      items: [
+        t("game.spider.rules.play1"),
+        t("game.spider.rules.play2"),
+        t("game.spider.rules.play3"),
+        t("game.spider.rules.play4"),
+      ],
+    },
+    {
+      heading: t("game.rules.scoring"),
+      items: [t("game.spider.rules.score1")],
+    },
+  ]);
+
+  function triggerDealAnimation() {
+    dealEpoch += 1;
+    dealAnimating = true;
+    if (dealAnimTimer) clearTimeout(dealAnimTimer);
+    dealAnimTimer = setTimeout(() => {
+      dealAnimating = false;
+    }, 1100);
+  }
+
+  function flashFlippedCards(prev: SpiderState, next: SpiderState) {
+    const newlyFlipped = new Set<string>();
+    for (let c = 0; c < 10; c++) {
+      for (const card of next.tableau[c]) {
+        if (!card.faceUp) continue;
+        const old = prev.tableau[c].find((oc) => oc.id === card.id);
+        if (old && !old.faceUp) newlyFlipped.add(card.id);
+      }
+    }
+    flippedIds = newlyFlipped;
+    if (fxTimer) clearTimeout(fxTimer);
+    if (newlyFlipped.size > 0) {
+      fxTimer = setTimeout(() => {
+        flippedIds = new Set();
+      }, 340);
+    }
+  }
 
   function suitModeLabel(mode: SpiderSuitMode): string {
     if (mode === 1) return t("game.spider.suit1");
@@ -78,29 +153,100 @@
   function startNewGame(mode: SpiderSuitMode = game.suitMode) {
     selected = null;
     hint = null;
+    drag = null;
     notice = "";
     const session = startNewGameSessionId(TOOL_ID);
     docId = session.docId;
     createdAt = session.createdAt;
     game = createNewSpider(mode);
+    triggerDealAnimation();
+    playDealBurstSound(6);
     scheduleSave(true);
   }
 
+  function applyMove(fromCol: number, fromIndex: number, toCol: number): boolean {
+    const prev = game;
+    const prevCompleted = prev.completedSuits.length;
+    const moved = moveSpiderCards(prev, fromCol, fromIndex, toCol);
+    if (!moved) return false;
+    flashFlippedCards(prev, moved);
+    game = moved;
+    selected = null;
+    hint = null;
+    if (moved.won) playWinSound();
+    else if (moved.completedSuits.length > prevCompleted) playClearSound();
+    else playCardSound();
+    scheduleSave(moved.won);
+    return true;
+  }
+
+  function startPointerDrag(e: PointerEvent, col: number, index: number) {
+    if (game.won || e.button !== 0) return;
+    if (!isMovableRun(game.tableau[col], index)) return;
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    drag = {
+      col,
+      index,
+      cards: game.tableau[col].slice(index),
+      startX: e.clientX,
+      startY: e.clientY,
+      x: e.clientX,
+      y: e.clientY,
+      offsetX: e.clientX - rect.left,
+      offsetY: e.clientY - rect.top,
+      cardWidth: rect.width || 72,
+      cardHeight: rect.height || 94,
+      active: false,
+      hoverCol: null,
+    };
+  }
+
+  function handleWindowPointerMove(e: PointerEvent) {
+    if (!drag) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (!drag.active) {
+      if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+      drag.active = true;
+      selected = { col: drag.col, index: drag.index };
+      hint = null;
+      notice = "";
+    }
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    const targetId = findDropTargetAt(e.clientX, e.clientY);
+    if (targetId?.startsWith("spider-col-")) {
+      const toCol = Number(targetId.slice("spider-col-".length));
+      if (!Number.isNaN(toCol) && toCol !== drag.col && moveSpiderCards(game, drag.col, drag.index, toCol)) {
+        drag.hoverCol = toCol;
+        return;
+      }
+    }
+    drag.hoverCol = null;
+  }
+
+  function handleWindowPointerUp(e: PointerEvent) {
+    if (!drag) return;
+    const current = drag;
+    drag = null;
+    if (!current.active) return;
+    suppressClickUntil = Date.now() + 120;
+    const targetId = findDropTargetAt(e.clientX, e.clientY);
+    if (targetId?.startsWith("spider-col-")) {
+      const toCol = Number(targetId.slice("spider-col-".length));
+      if (!Number.isNaN(toCol) && applyMove(current.col, current.index, toCol)) {
+        return;
+      }
+    }
+    selected = null;
+  }
+
   function handleColumnClick(colIdx: number, cardIdx: number) {
+    if (Date.now() < suppressClickUntil) return;
     notice = "";
     hint = null;
     if (selected) {
-      const prevCompleted = game.completedSuits.length;
-      const moved = moveSpiderCards(game, selected.col, selected.index, colIdx);
-      if (moved) {
-        game = moved;
-        selected = null;
-        if (moved.won) playWinSound();
-        else if (moved.completedSuits.length > prevCompleted) playClearSound();
-        else playCardSound();
-        scheduleSave(moved.won);
-        return;
-      }
+      if (applyMove(selected.col, selected.index, colIdx)) return;
       if (selected.col === colIdx && selected.index === cardIdx) {
         selected = null;
         return;
@@ -127,13 +273,28 @@
       return;
     }
     notice = "";
-    const prevCompleted = game.completedSuits.length;
-    const next = dealSpiderStock(game);
+    const prev = game;
+    const prevCompleted = prev.completedSuits.length;
+    const next = dealSpiderStock(prev);
     if (next) {
+      const newIds = new Map<string, number>();
+      for (let c = 0; c < 10; c++) {
+        const top = next.tableau[c][next.tableau[c].length - 1];
+        const prevTop = prev.tableau[c][prev.tableau[c].length - 1];
+        if (top && top.id !== prevTop?.id) {
+          newIds.set(top.id, c);
+        }
+      }
+      dealtRowIds = newIds;
+      if (fxTimer) clearTimeout(fxTimer);
+      fxTimer = setTimeout(() => {
+        dealtRowIds = new Map();
+      }, 650);
+
       game = next;
       if (next.won) playWinSound();
       else if (next.completedSuits.length > prevCompleted) playClearSound();
-      else playCardDealSound();
+      else playDealBurstSound(5);
       scheduleSave(next.won);
     }
   }
@@ -156,35 +317,6 @@
     }
   }
 
-  function handleDragStart(e: DragEvent, col: number, index: number) {
-    if (!isMovableRun(game.tableau[col], index)) {
-      e.preventDefault();
-      return;
-    }
-    dragSource = { col, index };
-    selected = { col, index };
-    e.dataTransfer?.setData("text/plain", `${col}:${index}`);
-    if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
-  }
-
-  function handleDrop(e: DragEvent, toCol: number) {
-    e.preventDefault();
-    if (dragSource) {
-      const prevCompleted = game.completedSuits.length;
-      const moved = moveSpiderCards(game, dragSource.col, dragSource.index, toCol);
-      if (moved) {
-        game = moved;
-        selected = null;
-        hint = null;
-        if (moved.won) playWinSound();
-        else if (moved.completedSuits.length > prevCompleted) playClearSound();
-        else playCardSound();
-        scheduleSave(moved.won);
-      }
-    }
-    dragSource = null;
-  }
-
   onMount(async () => {
     const loaded = await loadOrCreateGameSession(
       TOOL_ID,
@@ -195,7 +327,10 @@
     createdAt = loaded.createdAt;
     game = loaded.state;
     initialized = true;
-    if (!loaded.restored) scheduleSave(true);
+    if (!loaded.restored) {
+      triggerDealAnimation();
+      scheduleSave(true);
+    }
 
     tickTimer = setInterval(() => {
       if (!game.won && game.moves > 0) {
@@ -207,12 +342,20 @@
 
   onDestroy(() => {
     if (tickTimer) clearInterval(tickTimer);
+    if (dealAnimTimer) clearTimeout(dealAnimTimer);
+    if (fxTimer) clearTimeout(fxTimer);
     if (saveTimer) {
       clearTimeout(saveTimer);
       scheduleSave(true);
     }
   });
 </script>
+
+<svelte:window
+  onpointermove={handleWindowPointerMove}
+  onpointerup={handleWindowPointerUp}
+  onpointercancel={handleWindowPointerUp}
+/>
 
 <div class="game-shell">
   <div class="panel toolbar game-toolbar">
@@ -247,6 +390,11 @@
       <button type="button" class="btn btn-sm btn-primary" onclick={() => startNewGame(game.suitMode)}>
         {t("game.newGame")}
       </button>
+      <GameRulesModal
+        title={t("tool.spider-solitaire.name")}
+        summary={t("game.spider.rules.summary")}
+        sections={ruleSections}
+      />
       <GameToolbarControls />
     </div>
   </div>
@@ -291,54 +439,73 @@
       </button>
     </div>
 
-    <div class="spider-tableau">
-      {#each game.tableau as col, colIdx}
-        <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div
-          class="spider-col"
-          class:hint-target={hint?.toCol === colIdx}
-          ondragover={(e) => e.preventDefault()}
-          ondrop={(e) => handleDrop(e, colIdx)}
-          onclick={(e) => {
-            if (e.target === e.currentTarget) handleColumnClick(colIdx, -1);
-          }}
-        >
-          {#if col.length === 0}
-            <div class="empty-col-slot" onclick={() => handleColumnClick(colIdx, -1)}></div>
-          {:else}
-            {#each col as card, cardIdx (card.id)}
-              {@const prevCards = col.slice(0, cardIdx)}
-              {@const upCount = prevCards.filter((c) => c.faceUp).length}
-              {@const downCount = prevCards.length - upCount}
-              {@const movable = card.faceUp && isMovableRun(col, cardIdx)}
-              <div
-                class="spider-card {card.faceUp ? getSuitColor(card.suit) : 'face-down'}"
-                class:selected={selected?.col === colIdx && cardIdx >= selected.index}
-                class:hint-source={hint?.fromCol === colIdx && cardIdx >= hint.fromIndex}
-                class:dimmed={card.faceUp && !movable}
-                style="top: calc({upCount} * var(--card-step, 23px) + {downCount} * var(--card-down-step, 9px)); z-index: {cardIdx + 1};"
-                draggable={movable}
-                ondragstart={(e) => handleDragStart(e, colIdx, cardIdx)}
-                onclick={(e) => {
-                  e.stopPropagation();
-                  handleColumnClick(colIdx, cardIdx);
-                }}
-              >
-                {#if card.faceUp}
-                  <div class="card-top">
-                    <span>{getRankLabel(card.rank)}</span>
-                    <span>{SUIT_SYMBOL[card.suit]}</span>
-                  </div>
-                  <div class="card-mid">{SUIT_SYMBOL[card.suit]}</div>
-                {/if}
-              </div>
-            {/each}
-          {/if}
-        </div>
-      {/each}
-    </div>
+    {#key dealEpoch}
+      <div class="spider-tableau">
+        {#each game.tableau as col, colIdx}
+          <!-- svelte-ignore a11y_click_events_have_key_events -->
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div
+            class="spider-col"
+            class:hint-target={hint?.toCol === colIdx}
+            class:drop-hover-valid-col={drag?.active && drag.hoverCol === colIdx}
+            data-drop-target="spider-col-{colIdx}"
+            onclick={(e) => {
+              if (e.target === e.currentTarget) handleColumnClick(colIdx, -1);
+            }}
+          >
+            {#if col.length === 0}
+              <div class="empty-col-slot" onclick={() => handleColumnClick(colIdx, -1)}></div>
+            {:else}
+              {#each col as card, cardIdx (card.id)}
+                {@const prevCards = col.slice(0, cardIdx)}
+                {@const upCount = prevCards.filter((c) => c.faceUp).length}
+                {@const downCount = prevCards.length - upCount}
+                {@const movable = card.faceUp && isMovableRun(col, cardIdx)}
+                {@const dealtRowOrder = dealtRowIds.get(card.id)}
+                <div
+                  class="spider-card {card.faceUp ? getSuitColor(card.suit) : 'face-down'}"
+                  class:card-draggable={movable}
+                  class:card-deal-anim={dealAnimating || dealtRowOrder !== undefined}
+                  class:card-flip-anim={flippedIds.has(card.id)}
+                  class:selected={selected?.col === colIdx && cardIdx >= selected.index}
+                  class:dragging-origin={drag?.active && drag.col === colIdx && cardIdx >= drag.index}
+                  class:hint-source={hint?.fromCol === colIdx && cardIdx >= hint.fromIndex}
+                  class:dimmed={card.faceUp && !movable}
+                  style="top: calc({upCount} * var(--card-step, 23px) + {downCount} * var(--card-down-step, 9px)); z-index: {cardIdx + 1}; --deal-idx: {dealtRowOrder !== undefined ? dealtRowOrder * 2 : cardIdx * 5 + colIdx};"
+                  onpointerdown={(e) => movable && startPointerDrag(e, colIdx, cardIdx)}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    handleColumnClick(colIdx, cardIdx);
+                  }}
+                >
+                  {#if card.faceUp}
+                    <div class="card-top">
+                      <span>{getRankLabel(card.rank)}</span>
+                      <span>{SUIT_SYMBOL[card.suit]}</span>
+                    </div>
+                    <div class="card-mid">{SUIT_SYMBOL[card.suit]}</div>
+                  {/if}
+                </div>
+              {/each}
+            {/if}
+          </div>
+        {/each}
+      </div>
+    {/key}
   </div>
+
+  {#if drag?.active}
+    <CardDragOverlay
+      cards={drag.cards}
+      x={drag.x}
+      y={drag.y}
+      offsetX={drag.offsetX}
+      offsetY={drag.offsetY}
+      cardWidth={drag.cardWidth}
+      cardHeight={drag.cardHeight}
+      stackStep={22}
+    />
+  {/if}
 </div>
 
 <style>
@@ -449,6 +616,12 @@
     color: #fff;
     font-weight: 600;
     box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+    transition: transform 0.12s ease, box-shadow 0.12s ease;
+  }
+
+  .deal-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 5px 14px rgba(0, 0, 0, 0.35);
   }
 
   .deal-btn:disabled {
@@ -482,6 +655,7 @@
     border: 2px dashed rgba(255, 255, 255, 0.24);
     background: rgba(0, 0, 0, 0.14);
     cursor: pointer;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
   }
 
   .spider-card {
@@ -497,6 +671,12 @@
     display: flex;
     flex-direction: column;
     cursor: pointer;
+    transition: transform 0.12s ease, box-shadow 0.12s ease;
+  }
+
+  .spider-card.card-draggable:hover:not(.selected) {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 12px rgba(0, 0, 0, 0.34);
   }
 
   .spider-card.red {

@@ -682,4 +682,21 @@
   .game-fullscreen-stage:fullscreen :global(.slot-label) {
     font-size: clamp(14px, 1.2vw, 22px);
   }
+
+  /* TriPeaks & Pyramid Solitaire fullscreen scaling */
+  .game-fullscreen-stage.is-fullscreen :global(.tripeaks-felt),
+  .game-fullscreen-stage:fullscreen :global(.tripeaks-felt) {
+    --tp-card-w: clamp(82px, min(8.2vw, 13.5vh), 140px);
+    --tp-card-h: calc(var(--tp-card-w) * 1.4);
+    --tp-col: calc(var(--tp-card-w) * 1.08);
+    --tp-row-step: calc(var(--tp-card-h) * 0.48);
+  }
+
+  .game-fullscreen-stage.is-fullscreen :global(.pyramid-felt),
+  .game-fullscreen-stage:fullscreen :global(.pyramid-felt) {
+    --py-card-w: clamp(78px, min(9.8vw, 11.2vh), 132px);
+    --py-card-h: calc(var(--py-card-w) * 1.4);
+    --py-col: calc(var(--py-card-w) * 1.1);
+    --py-row-step: calc(var(--py-card-h) * 0.38);
+  }
 </style>

@@ -12,6 +12,8 @@ export type DocumentToolId =
   | "solitaire"
   | "spider-solitaire"
   | "freecell"
+  | "tripeaks-solitaire"
+  | "pyramid-solitaire"
   | "minesweeper"
   | "chess"
   | "xiangqi"
@@ -39,6 +41,8 @@ export const DOCUMENT_TOOL_IDS: readonly DocumentToolId[] = [
   "solitaire",
   "spider-solitaire",
   "freecell",
+  "tripeaks-solitaire",
+  "pyramid-solitaire",
   "minesweeper",
   "chess",
   "xiangqi",
