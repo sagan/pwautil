@@ -17,7 +17,6 @@
   import { t } from "../../lib/i18n/i18n.svelte";
   import {
     createNewGoGame,
-    exportGoSgf,
     findLocalGoMove,
     formatGoCoord,
     getColLabel,
@@ -35,6 +34,12 @@
     type GoMode,
     type GoState,
   } from "./engine";
+  import {
+    downloadSgfFile,
+    importGoFileToState,
+    serializeEndgameSgf,
+    serializeFullGameSgf,
+  } from "./sgf";
   import {
     KATAGO_MODELS,
     checkKataGoCacheStatus,
@@ -86,6 +91,8 @@
   let analyzing = $state(false);
   let sgfCopied = $state(false);
   let illegalToast = $state<string | null>(null);
+  let sgfFileInput = $state<HTMLInputElement | null>(null);
+  let dragActive = $state(false);
 
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let aiTimer: ReturnType<typeof setTimeout> | null = null;
@@ -492,8 +499,17 @@
     }
   }
 
+  let hasAnyStones = $derived.by(() => {
+    for (let r = 0; r < game.size; r++) {
+      for (let c = 0; c < game.size; c++) {
+        if (game.board[r][c] !== 0) return true;
+      }
+    }
+    return game.moveHistory.length > 0;
+  });
+
   async function handleCopySgf() {
-    const sgf = exportGoSgf($state.snapshot(game));
+    const sgf = serializeFullGameSgf($state.snapshot(game));
     try {
       await navigator.clipboard.writeText(sgf);
       sgfCopied = true;
@@ -503,6 +519,95 @@
     } catch {
       // ignore clipboard errors
     }
+  }
+
+  function handleSaveGameSgf() {
+    const snap = $state.snapshot(game);
+    const sgf = serializeFullGameSgf(snap);
+    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    const filename = `weiqi-${snap.size}x${snap.size}-${stamp}-${snap.moveHistory.length}m.sgf`;
+    downloadSgfFile(sgf, filename);
+  }
+
+  function handleSaveEndgameSgf() {
+    const snap = $state.snapshot(game);
+    const sgf = serializeEndgameSgf(snap);
+    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    const filename = `weiqi-endgame-${snap.size}x${snap.size}-${stamp}.sgf`;
+    downloadSgfFile(sgf, filename);
+  }
+
+  async function decodeGoFileBytes(file: File): Promise<string> {
+    const buf = await file.arrayBuffer();
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(buf);
+    } catch {
+      try {
+        return new TextDecoder("gb18030").decode(buf);
+      } catch {
+        return new TextDecoder("utf-8").decode(buf);
+      }
+    }
+  }
+
+  async function handleImportGoFile(file: File) {
+    try {
+      const text = await decodeGoFileBytes(file);
+      const res = importGoFileToState(text, file.name, {
+        mode: game.mode,
+        difficulty: game.difficulty,
+        playerStone: game.playerStone,
+      });
+
+      cancelAi();
+      hintCandidates = [];
+      lastEval = null;
+      hoverCell = null;
+
+      // In AI mode, align playerStone with current turn so user can play or inspect immediately
+      const nextState: GoState =
+        res.state.mode === "ai" ? { ...res.state, playerStone: res.state.turn } : res.state;
+
+      const session = startNewGameSessionId(TOOL_ID);
+      docId = session.docId;
+      createdAt = session.createdAt;
+      game = nextState;
+      scheduleSave(true);
+      playSelectSound();
+
+      const msg = t("game.weiqi.importSuccess")
+        .replace("{format}", res.format.toUpperCase())
+        .replace("{size}", `${nextState.size}×${nextState.size}`)
+        .replace("{setup}", String(res.setupCount))
+        .replace("{moves}", String(res.appliedMoves));
+      showToast(msg);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      showToast(`${t("game.weiqi.importError")}: ${detail}`);
+    }
+  }
+
+  function onFileInputChange(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = "";
+    if (file) void handleImportGoFile(file);
+  }
+
+  function onBoardDragOver(e: DragEvent) {
+    e.preventDefault();
+    dragActive = true;
+  }
+
+  function onBoardDragLeave() {
+    dragActive = false;
+  }
+
+  function onBoardDrop(e: DragEvent) {
+    e.preventDefault();
+    dragActive = false;
+    const file = e.dataTransfer?.files?.[0];
+    if (file) void handleImportGoFile(file);
   }
 
   function formatBytes(bytes: number): string {
@@ -751,7 +856,31 @@
   {/if}
 
   <!-- Board & Side Info -->
-  <div class="panel board-panel">
+  <div
+    class="panel board-panel"
+    class:drag-over={dragActive}
+    role="region"
+    aria-label={t("tool.weiqi.name")}
+    ondragover={onBoardDragOver}
+    ondragleave={onBoardDragLeave}
+    ondrop={onBoardDrop}
+  >
+    <input
+      bind:this={sgfFileInput}
+      type="file"
+      accept=".sgf,.ngf,.gib,application/x-go-sgf,text/plain"
+      class="sr-only"
+      onchange={onFileInputChange}
+    />
+
+    {#if game.meta && (game.meta.gameName || game.meta.blackName || game.meta.whiteName)}
+      <div class="sgf-meta-bar">
+        {#if game.meta.gameName}<strong>{game.meta.gameName}</strong>{/if}
+        {#if game.meta.blackName || game.meta.whiteName}
+          <span>⚫ {game.meta.blackName ?? "?"} vs ⚪ {game.meta.whiteName ?? "?"}</span>
+        {/if}
+      </div>
+    {/if}
     <!-- Score & Turn Header -->
     <div class="score-bar">
       <div class="score-chip" class:active-turn={game.status === "playing" && game.turn === 1}>
@@ -1111,9 +1240,26 @@
           <strong>{last.stone === 1 ? "⚫" : "⚪"} {last.isPass ? "PASS" : formatGoCoord(last.r, last.c, game.size)}</strong>
         {/if}
       </span>
-      <button type="button" class="btn btn-sm" onclick={handleCopySgf} disabled={game.moveHistory.length === 0}>
-        {sgfCopied ? t("game.weiqi.sgfCopied") : t("game.weiqi.exportSgf")}
-      </button>
+      <div class="sgf-actions">
+        <button type="button" class="btn btn-sm" onclick={() => sgfFileInput?.click()}>
+          {t("game.weiqi.importSgf")}
+        </button>
+        <button type="button" class="btn btn-sm" onclick={handleSaveGameSgf} disabled={!hasAnyStones}>
+          {t("game.weiqi.saveSgf")}
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm"
+          onclick={handleSaveEndgameSgf}
+          disabled={!hasAnyStones}
+          title={t("game.weiqi.saveEndgameTip")}
+        >
+          {t("game.weiqi.saveEndgame")}
+        </button>
+        <button type="button" class="btn btn-sm" onclick={handleCopySgf} disabled={!hasAnyStones}>
+          {sgfCopied ? t("game.weiqi.sgfCopied") : t("game.weiqi.exportSgf")}
+        </button>
+      </div>
     </div>
   </div>
 </div>
@@ -1224,7 +1370,7 @@
 
   .score-bar {
     width: 100%;
-    max-width: 600px;
+    max-width: min(100%, max(600px, calc(100dvh - 255px)));
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1288,7 +1434,7 @@
 
   .eval-bar-wrap {
     width: 100%;
-    max-width: 600px;
+    max-width: min(100%, max(600px, calc(100dvh - 255px)));
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -1325,7 +1471,7 @@
 
   .final-score-banner {
     width: 100%;
-    max-width: 600px;
+    max-width: min(100%, max(600px, calc(100dvh - 255px)));
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1345,9 +1491,10 @@
   }
 
   .goban-wrap {
-    width: min(100%, 600px);
+    width: min(100%, max(560px, calc(100dvh - 255px)));
     display: flex;
     justify-content: center;
+    align-items: center;
   }
 
   .goban-svg {
@@ -1365,7 +1512,7 @@
 
   .board-footer {
     width: 100%;
-    max-width: 600px;
+    max-width: min(100%, max(600px, calc(100dvh - 255px)));
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1373,5 +1520,98 @@
     flex-wrap: wrap;
     font-size: 12.5px;
     color: var(--text-muted);
+  }
+
+  .sgf-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .sgf-meta-bar {
+    width: 100%;
+    max-width: min(100%, max(600px, calc(100dvh - 255px)));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 12.5px;
+    color: var(--text-muted);
+    padding: 4px 10px;
+    border-radius: 6px;
+    background: var(--bg-subtle);
+  }
+
+  /* Maximize board area in fullscreen mode */
+  :global(.game-fullscreen-stage.is-fullscreen) .game-shell,
+  :global(.game-fullscreen-stage:fullscreen) .game-shell {
+    gap: 6px;
+  }
+
+  :global(.game-fullscreen-stage.is-fullscreen) .game-toolbar,
+  :global(.game-fullscreen-stage:fullscreen) .game-toolbar {
+    padding: 6px 12px;
+  }
+
+  :global(.game-fullscreen-stage.is-fullscreen) .nn-bar,
+  :global(.game-fullscreen-stage:fullscreen) .nn-bar {
+    padding: 5px 12px;
+  }
+
+  :global(.game-fullscreen-stage.is-fullscreen) .board-panel,
+  :global(.game-fullscreen-stage:fullscreen) .board-panel {
+    padding: 8px 14px;
+    gap: 6px;
+    justify-content: space-between;
+    overflow: hidden;
+  }
+
+  :global(.game-fullscreen-stage.is-fullscreen) .score-bar,
+  :global(.game-fullscreen-stage:fullscreen) .score-bar,
+  :global(.game-fullscreen-stage.is-fullscreen) .eval-bar-wrap,
+  :global(.game-fullscreen-stage:fullscreen) .eval-bar-wrap,
+  :global(.game-fullscreen-stage.is-fullscreen) .board-footer,
+  :global(.game-fullscreen-stage:fullscreen) .board-footer,
+  :global(.game-fullscreen-stage.is-fullscreen) .final-score-banner,
+  :global(.game-fullscreen-stage:fullscreen) .final-score-banner,
+  :global(.game-fullscreen-stage.is-fullscreen) .sgf-meta-bar,
+  :global(.game-fullscreen-stage:fullscreen) .sgf-meta-bar {
+    max-width: min(100%, 1120px);
+    flex-shrink: 0;
+  }
+
+  :global(.game-fullscreen-stage.is-fullscreen) .goban-wrap,
+  :global(.game-fullscreen-stage:fullscreen) .goban-wrap {
+    flex: 1 1 0;
+    min-height: 0;
+    width: 100%;
+    max-width: none;
+    container-type: size;
+  }
+
+  :global(.game-fullscreen-stage.is-fullscreen) .goban-svg,
+  :global(.game-fullscreen-stage:fullscreen) .goban-svg {
+    width: min(100cqw, 100cqh);
+    height: min(100cqw, 100cqh);
+    max-width: 100%;
+    max-height: 100%;
+  }
+
+  .board-panel.drag-over {
+    outline: 2px dashed var(--primary);
+    outline-offset: -4px;
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    border: 0;
   }
 </style>

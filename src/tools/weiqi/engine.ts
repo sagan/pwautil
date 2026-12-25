@@ -39,6 +39,18 @@ export interface GoSnapshot {
   moveHistory: GoMoveRecord[];
 }
 
+export interface GoMeta {
+  gameName?: string;
+  blackName?: string;
+  whiteName?: string;
+  comment?: string;
+}
+
+export interface GoSetupStones {
+  black: [number, number][];
+  white: [number, number][];
+}
+
 export interface GoState {
   size: GoBoardSize;
   komi: number;
@@ -58,6 +70,9 @@ export interface GoState {
   moveHistory: GoMoveRecord[];
   finalScore: GoScoreResult | null;
   history: GoSnapshot[];
+  setupStones?: GoSetupStones;
+  initialTurn?: 1 | 2;
+  meta?: GoMeta;
 }
 
 export const GO_DIRS: readonly [number, number][] = [
@@ -464,6 +479,67 @@ export function createNewGoGame(
     moveHistory: [],
     finalScore: null,
     history: [],
+  };
+}
+
+export function createGoGameFromSetup(options: {
+  size: GoBoardSize;
+  komi?: number;
+  mode: GoMode;
+  difficulty: GoDifficulty;
+  playerStone: 1 | 2;
+  setupStones?: GoSetupStones;
+  initialTurn?: 1 | 2;
+  meta?: GoMeta;
+}): GoState {
+  const board = createEmptyGoBoard(options.size);
+  const cleanBlack: [number, number][] = [];
+  const cleanWhite: [number, number][] = [];
+
+  if (options.setupStones) {
+    for (const [r, c] of options.setupStones.black) {
+      if (r >= 0 && r < options.size && c >= 0 && c < options.size) {
+        board[r][c] = 1;
+      }
+    }
+    for (const [r, c] of options.setupStones.white) {
+      if (r >= 0 && r < options.size && c >= 0 && c < options.size) {
+        board[r][c] = 2;
+      }
+    }
+    for (let r = 0; r < options.size; r++) {
+      for (let c = 0; c < options.size; c++) {
+        if (board[r][c] === 1) cleanBlack.push([r, c]);
+        else if (board[r][c] === 2) cleanWhite.push([r, c]);
+      }
+    }
+  }
+
+  const initialTurn: 1 | 2 = options.initialTurn ?? 1;
+  const hasSetup = cleanBlack.length > 0 || cleanWhite.length > 0;
+
+  return {
+    size: options.size,
+    komi: options.komi ?? defaultKomiForSize(options.size),
+    board,
+    turn: initialTurn,
+    mode: options.mode,
+    difficulty: options.difficulty,
+    playerStone: options.playerStone,
+    status: "playing",
+    winner: null,
+    endReason: null,
+    captures: { black: 0, white: 0 },
+    koPoint: null,
+    lastMove: null,
+    consecutivePasses: 0,
+    boardHashes: [hashGoBoard(board)],
+    moveHistory: [],
+    finalScore: null,
+    history: [],
+    setupStones: hasSetup ? { black: cleanBlack, white: cleanWhite } : undefined,
+    initialTurn,
+    meta: options.meta,
   };
 }
 
