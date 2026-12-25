@@ -17,6 +17,7 @@ export type DocumentToolId =
   | "xiangqi"
   | "shogi"
   | "doushouqi"
+  | "weiqi"
   | "gomoku"
   | "reversi"
   | "checkers"
@@ -43,6 +44,7 @@ export const DOCUMENT_TOOL_IDS: readonly DocumentToolId[] = [
   "xiangqi",
   "shogi",
   "doushouqi",
+  "weiqi",
   "gomoku",
   "reversi",
   "checkers",

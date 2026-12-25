@@ -44,6 +44,12 @@ import {
   deleteWhisperModelCache,
   inspectWhisperCache,
 } from "../../tools/speech-to-text/opfs-cache";
+import {
+  KATAGO_MODELS,
+  checkKataGoCacheStatus,
+  deleteKataGoModelCache,
+  prefetchKataGoModel,
+} from "../../tools/weiqi/katago-ai";
 
 export interface ResourceProgress {
   loadedBytes: number;
@@ -315,6 +321,15 @@ export async function getAllRuntimeResources(): Promise<RuntimeResourceItem[]> {
       requiredForAll: false,
       source: "cdn",
     },
+    {
+      id: "katago-b10c128-int8",
+      toolId: "weiqi",
+      nameKey: "data.res.katagoInt8.name",
+      descKey: "data.res.katagoInt8.desc",
+      estimatedBytes: KATAGO_MODELS[0].estimatedBytes,
+      requiredForAll: false,
+      source: "cdn",
+    },
   ];
 
   return items;
@@ -544,7 +559,7 @@ export async function inspectAllResources(): Promise<{
   statuses: Record<string, RuntimeResourceStatus>;
   overview: CacheStorageOverview;
 }> {
-  const [resources, manifest, ffmpegStatus, pandocStatus, ocrStatuses, whisperSummary, dictStatus, hwStatus, kuromojiStatus, ipDbMeta, overview] = await Promise.all([
+  const [resources, manifest, ffmpegStatus, pandocStatus, ocrStatuses, whisperSummary, dictStatus, hwStatus, kuromojiStatus, ipDbMeta, katagoStatus, overview] = await Promise.all([
     getAllRuntimeResources(),
     loadSameOriginManifest(),
     checkFfmpegStatusDirect(),
@@ -555,6 +570,7 @@ export async function inspectAllResources(): Promise<{
     checkHwCacheStatus(),
     checkKuromojiDictStatus(),
     inspectCachedDatabases(),
+    checkKataGoCacheStatus(),
     inspectCacheOverview(),
   ]);
 
@@ -598,6 +614,10 @@ export async function inspectAllResources(): Promise<{
     "ip-db-asn": {
       cached: Boolean(ipDbMeta.asn),
       sizeBytes: ipDbMeta.asn?.sizeBytes ?? 0,
+    },
+    "katago-b10c128-int8": {
+      cached: katagoStatus.models["b10c128-int8"].cached,
+      sizeBytes: katagoStatus.models["b10c128-int8"].sizeBytes,
     },
   };
 
@@ -852,6 +872,22 @@ export async function downloadRuntimeResource(
 
   if (id === "ip-db-asn") {
     await downloadAndCacheDatabase("asn", { signal, onProgress });
+    return;
+  }
+
+  if (id === "katago-b10c128-int8") {
+    await prefetchKataGoModel(
+      "b10c128-int8",
+      (p) => {
+        onProgress?.({
+          loadedBytes: p.loadedBytes,
+          totalBytes: p.totalBytes,
+          percent: p.percent,
+          currentFile: p.currentFile,
+        });
+      },
+      signal,
+    );
   }
 }
 
@@ -952,6 +988,11 @@ export async function deleteRuntimeResource(id: string): Promise<void> {
 
   if (id === "ip-db-asn") {
     await deleteCachedDatabase("asn");
+    return;
+  }
+
+  if (id === "katago-b10c128-int8") {
+    await deleteKataGoModelCache("b10c128-int8");
   }
 }
 
