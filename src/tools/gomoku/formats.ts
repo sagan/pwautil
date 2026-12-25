@@ -177,7 +177,7 @@ function parseAlgebraicMoveSequence(
     return { moves, comments };
   }
 
-  const tokenRe = /\{([^}]*)\}|(?<![A-Za-z])([A-Oa-o](?:1[0-5]|[1-9]))(?![A-Za-z0-9])/g;
+  const tokenRe = /\{([^}]*)\}|([A-Oa-o](?:1[0-5]|[1-9]))(?![A-Za-z0-9])/g;
   let m: RegExpExecArray | null;
   while ((m = tokenRe.exec(trimmed)) !== null) {
     if (m[1] !== undefined) {
@@ -187,6 +187,9 @@ function parseAlgebraicMoveSequence(
         comments[step] = comments[step] ? `${comments[step]}\n${comment}` : comment;
       }
     } else if (m[2]) {
+      // Avoid lookbehind `(?<![A-Za-z])` for Safari < 16.4 compatibility
+      const prevChar = m.index > 0 ? trimmed[m.index - 1] : "";
+      if (prevChar && /[A-Za-z]/.test(prevChar)) continue;
       const coord = gomokuNotationToCoord(m[2]);
       if (coord) moves.push(coord);
     }
