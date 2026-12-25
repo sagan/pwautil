@@ -537,7 +537,8 @@ export function serializeFullGameSgf(state: GoState): string {
     }
   }
 
-  for (const m of state.moveHistory) {
+  const allMoves = [...state.moveHistory, ...(state.futureMoves ?? [])];
+  for (const m of allMoves) {
     const color = m.stone === 1 ? "B" : "W";
     const coord = m.isPass ? "" : coordToSgf(m.r, m.c);
     sgf += `;${color}[${coord}]`;

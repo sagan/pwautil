@@ -70,6 +70,7 @@ export interface GoState {
   moveHistory: GoMoveRecord[];
   finalScore: GoScoreResult | null;
   history: GoSnapshot[];
+  futureMoves?: GoMoveRecord[];
   setupStones?: GoSetupStones;
   initialTurn?: 1 | 2;
   meta?: GoMeta;
@@ -586,6 +587,7 @@ export function placeGoStone(state: GoState, r: number, c: number): GoState | nu
     boardHashes: [...state.boardHashes, sim.hash],
     moveHistory: [...state.moveHistory, moveRecord],
     history,
+    futureMoves: undefined,
   };
 }
 
@@ -619,6 +621,7 @@ export function passGoTurn(
       finalScore,
       moveHistory: [...state.moveHistory, moveRecord],
       history,
+      futureMoves: undefined,
     };
   }
 
@@ -630,6 +633,7 @@ export function passGoTurn(
     consecutivePasses,
     moveHistory: [...state.moveHistory, moveRecord],
     history,
+    futureMoves: undefined,
   };
 }
 
@@ -666,6 +670,137 @@ export function undoGoMove(state: GoState, steps = 1): GoState {
     endReason: null,
     finalScore: null,
     history: state.history.slice(0, targetIdx),
+    futureMoves: undefined,
+  };
+}
+
+export function getTotalGoMoves(state: GoState): number {
+  return state.moveHistory.length + (state.futureMoves?.length ?? 0);
+}
+
+/**
+ * Jump cleanly to any move index (0 .. totalMoves) while preserving the full
+ * timeline in `futureMoves` so the user can step forward/back or branch from here.
+ */
+export function jumpToGoStep(state: GoState, targetStep: number): GoState {
+  const allMoves = [...state.moveHistory, ...(state.futureMoves ?? [])];
+  const clamped = Math.max(0, Math.min(allMoves.length, Math.floor(targetStep)));
+  if (clamped === state.moveHistory.length) return state;
+
+  let cur = createGoGameFromSetup({
+    size: state.size,
+    komi: state.komi,
+    mode: state.mode,
+    difficulty: state.difficulty,
+    playerStone: state.playerStone,
+    setupStones: state.setupStones,
+    initialTurn: state.initialTurn ?? allMoves[0]?.stone ?? 1,
+    meta: state.meta,
+  });
+
+  for (let i = 0; i < clamped; i++) {
+    const m = allMoves[i];
+    if (cur.status !== "playing") {
+      cur = { ...cur, status: "playing", winner: null, endReason: null, finalScore: null };
+    }
+    if (cur.turn !== m.stone) {
+      cur = { ...cur, turn: m.stone };
+    }
+    if (m.isPass) {
+      cur = passGoTurn(cur);
+    } else {
+      const next = placeGoStone(cur, m.r, m.c);
+      if (next) cur = next;
+    }
+  }
+
+  const remaining = allMoves.slice(clamped);
+  return {
+    ...cur,
+    futureMoves: remaining.length > 0 ? remaining : undefined,
+  };
+}
+
+/**
+ * Step backward by `count` moves without discarding future moves (allows Redo / Replay).
+ */
+export function stepBackGo(state: GoState, count = 1): GoState {
+  const curStep = state.moveHistory.length;
+  if (curStep === 0 || count <= 0) return state;
+  const steps = Math.min(count, curStep);
+
+  // Fast O(1) path when snapshots are available in history
+  if (steps <= state.history.length) {
+    const targetIdx = state.history.length - steps;
+    const snap = state.history[targetIdx];
+    const popped = state.moveHistory.slice(curStep - steps);
+    const futureMoves = [...popped, ...(state.futureMoves ?? [])];
+    return {
+      ...state,
+      board: cloneGoBoard(snap.board),
+      turn: snap.turn,
+      captures: { ...snap.captures },
+      koPoint: snap.koPoint ? [snap.koPoint[0], snap.koPoint[1]] : null,
+      lastMove: snap.lastMove ? [snap.lastMove[0], snap.lastMove[1]] : null,
+      consecutivePasses: snap.consecutivePasses,
+      boardHashes: snap.boardHashes.slice(),
+      moveHistory: snap.moveHistory.slice(),
+      status: "playing",
+      winner: null,
+      endReason: null,
+      finalScore: null,
+      history: state.history.slice(0, targetIdx),
+      futureMoves: futureMoves.length > 0 ? futureMoves : undefined,
+    };
+  }
+
+  return jumpToGoStep(state, curStep - steps);
+}
+
+/**
+ * Step forward by `count` moves along `futureMoves`.
+ */
+export function stepForwardGo(state: GoState, count = 1): GoState {
+  const future = state.futureMoves;
+  if (!future || future.length === 0 || count <= 0) return state;
+  const steps = Math.min(count, future.length);
+
+  let cur = state;
+  for (let i = 0; i < steps; i++) {
+    const m = future[i];
+    if (cur.status !== "playing") {
+      cur = { ...cur, status: "playing", winner: null, endReason: null, finalScore: null };
+    }
+    if (cur.turn !== m.stone) {
+      cur = { ...cur, turn: m.stone };
+    }
+    if (m.isPass) {
+      cur = passGoTurn(cur);
+    } else {
+      const next = placeGoStone(cur, m.r, m.c);
+      if (next) cur = next;
+    }
+  }
+
+  const remaining = future.slice(steps);
+  return {
+    ...cur,
+    futureMoves: remaining.length > 0 ? remaining : undefined,
+  };
+}
+
+/**
+ * Discard future redo moves and commit current board position to continue playing from here.
+ */
+export function truncateGoFuture(state: GoState): GoState {
+  if (!state.futureMoves || state.futureMoves.length === 0) return state;
+  return {
+    ...state,
+    status: "playing",
+    winner: null,
+    endReason: null,
+    finalScore: null,
+    futureMoves: undefined,
   };
 }
 

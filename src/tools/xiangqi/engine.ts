@@ -17,6 +17,8 @@ export interface XiangqiMove {
 export interface XiangqiSnapshot {
   board: (XiangqiPiece | null)[][]; // 10 rows x 9 cols
   turn: XiangqiSide;
+  halfmoveClock?: number;
+  fullmoveNumber?: number;
   lastMove: { from: [number, number]; to: [number, number] } | null;
   moveLog: string[];
   status: "playing" | "win" | "draw";
@@ -24,11 +26,29 @@ export interface XiangqiSnapshot {
   inCheck: boolean;
 }
 
+export interface XiangqiGameMeta {
+  title?: string;
+  event?: string;
+  site?: string;
+  date?: string;
+  round?: string;
+  red?: string;
+  black?: string;
+  result?: string;
+  opening?: string;
+}
+
 export interface XiangqiState extends XiangqiSnapshot {
   mode: XiangqiMode;
   difficulty: XiangqiDifficulty;
   playerSide: XiangqiSide;
   history: XiangqiSnapshot[];
+  initialSnapshot?: XiangqiSnapshot;
+  moveHistory?: XiangqiMove[];
+  futureMoves?: XiangqiMove[];
+  futureMoveLog?: string[];
+  moveComments?: Record<number, string>;
+  meta?: XiangqiGameMeta;
 }
 
 const LABELS: Record<XiangqiSide, Record<XiangqiType, string>> = {
@@ -62,6 +82,8 @@ export function cloneXiangqiSnapshot(s: XiangqiSnapshot): XiangqiSnapshot {
   return {
     board: s.board.map((row) => row.map((p) => (p ? { ...p } : null))),
     turn: s.turn,
+    halfmoveClock: s.halfmoveClock ?? 0,
+    fullmoveNumber: s.fullmoveNumber ?? 1,
     lastMove: s.lastMove
       ? { from: [...s.lastMove.from] as [number, number], to: [...s.lastMove.to] as [number, number] }
       : null,
@@ -72,23 +94,84 @@ export function cloneXiangqiSnapshot(s: XiangqiSnapshot): XiangqiSnapshot {
   };
 }
 
-export function createNewXiangqi(
-  mode: XiangqiMode = "ai",
-  difficulty: XiangqiDifficulty = "medium",
-  playerSide: XiangqiSide = "r",
-): XiangqiState {
+export function createInitialXiangqiSnapshot(): XiangqiSnapshot {
   return {
     board: createInitialXiangqiBoard(),
     turn: "r",
+    halfmoveClock: 0,
+    fullmoveNumber: 1,
     lastMove: null,
     moveLog: [],
     status: "playing",
     winner: null,
     inCheck: false,
+  };
+}
+
+export function createNewXiangqi(
+  mode: XiangqiMode = "ai",
+  difficulty: XiangqiDifficulty = "medium",
+  playerSide: XiangqiSide = "r",
+): XiangqiState {
+  const init = createInitialXiangqiSnapshot();
+  return {
+    ...cloneXiangqiSnapshot(init),
     mode,
     difficulty,
     playerSide,
     history: [],
+    initialSnapshot: init,
+    moveHistory: [],
+    futureMoves: undefined,
+    futureMoveLog: undefined,
+    moveComments: undefined,
+    meta: undefined,
+  };
+}
+
+export function evaluateXiangqiSnapshotStatus(snap: XiangqiSnapshot): XiangqiSnapshot {
+  const inCheck = isGeneralInCheck(snap.board, snap.turn);
+  const legal = getLegalXiangqiMoves(snap.board, snap.turn);
+  let status: XiangqiSnapshot["status"] = "playing";
+  let winner: XiangqiSide | null = null;
+  if (legal.length === 0) {
+    status = "win";
+    winner = opp(snap.turn);
+  } else if ((snap.halfmoveClock ?? 0) >= 120) {
+    status = "draw";
+  }
+  return {
+    ...snap,
+    inCheck,
+    status,
+    winner,
+  };
+}
+
+export function createXiangqiFromSnapshot(
+  snapshot: XiangqiSnapshot,
+  mode: XiangqiMode = "ai",
+  difficulty: XiangqiDifficulty = "medium",
+  playerSide: XiangqiSide = "r",
+  meta?: XiangqiGameMeta,
+): XiangqiState {
+  const evaluated = evaluateXiangqiSnapshotStatus({
+    ...cloneXiangqiSnapshot(snapshot),
+    lastMove: null,
+    moveLog: [],
+  });
+  return {
+    ...cloneXiangqiSnapshot(evaluated),
+    mode,
+    difficulty,
+    playerSide,
+    history: [],
+    initialSnapshot: cloneXiangqiSnapshot(evaluated),
+    moveHistory: [],
+    futureMoves: undefined,
+    futureMoveLog: undefined,
+    moveComments: undefined,
+    meta,
   };
 }
 
@@ -267,50 +350,118 @@ export function getLegalXiangqiMoves(board: (XiangqiPiece | null)[][], side: Xia
   return legal;
 }
 
-function formatXiangqiMove(board: (XiangqiPiece | null)[][], move: XiangqiMove): string {
+const RED_NUMS = ["", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
+
+function numStr(side: XiangqiSide, n: number): string {
+  return side === "r" ? (RED_NUMS[n] ?? String(n)) : String(n);
+}
+
+export function formatXiangqiMove(board: (XiangqiPiece | null)[][], move: XiangqiMove): string {
   const p = board[move.from[0]][move.from[1]]!;
   const name = getXiangqiLabel(p);
   const colFrom = p.side === "r" ? 9 - move.from[1] : move.from[1] + 1;
   const colTo = p.side === "r" ? 9 - move.to[1] : move.to[1] + 1;
+
+  // Disambiguate when multiple identical pieces (r, h, c, p) of same side share the same file
+  let prefix = `${name}${numStr(p.side, colFrom)}`;
+  if (p.type !== "a" && p.type !== "e" && p.type !== "k") {
+    const sameColRows: number[] = [];
+    for (let r = 0; r < 10; r++) {
+      const q = board[r][move.from[1]];
+      if (q && q.side === p.side && q.type === p.type) {
+        sameColRows.push(r);
+      }
+    }
+    if (sameColRows.length >= 2) {
+      // Order front-to-back: for Red, smaller row is further front; for Black, larger row is further front
+      sameColRows.sort((a, b) => (p.side === "r" ? a - b : b - a));
+      const idx = sameColRows.indexOf(move.from[0]);
+      if (sameColRows.length === 2) {
+        prefix = `${idx === 0 ? "前" : "后"}${name}`;
+      } else if (sameColRows.length === 3) {
+        const pos = idx === 0 ? "前" : idx === 1 ? "中" : "后";
+        prefix = `${pos}${name}`;
+      } else {
+        const pos = idx === 0 ? "前" : idx === sameColRows.length - 1 ? "后" : numStr(p.side, idx + 1);
+        prefix = `${pos}${name}`;
+      }
+    }
+  }
+
   if (move.from[0] === move.to[0]) {
-    return `${name}${colFrom}平${colTo}`;
+    return `${prefix}平${numStr(p.side, colTo)}`;
   }
   const advancing = p.side === "r" ? move.to[0] < move.from[0] : move.to[0] > move.from[0];
   const dir = advancing ? "进" : "退";
   const linear = p.type === "r" || p.type === "c" || p.type === "p" || p.type === "k";
   const step = linear ? Math.abs(move.to[0] - move.from[0]) : colTo;
-  return `${name}${colFrom}${dir}${step}`;
+  return `${prefix}${dir}${numStr(p.side, step)}`;
 }
 
 export function makeXiangqiMove(state: XiangqiState, move: XiangqiMove): XiangqiState {
+  const initialSnapshot =
+    state.initialSnapshot ??
+    (state.history.length > 0 ? cloneXiangqiSnapshot(state.history[0]) : cloneXiangqiSnapshot(state));
   const history = [...state.history, cloneXiangqiSnapshot(state)];
-  if (history.length > 120) history.shift();
+  if (history.length > 500) history.shift();
 
-  const notation = formatXiangqiMove(state.board, move);
-  const nextBoard = applyOnBoard(state.board, move);
+  const targetPiece = state.board[move.to[0]][move.to[1]];
+  const moveWithCapture: XiangqiMove = {
+    from: [...move.from] as [number, number],
+    to: [...move.to] as [number, number],
+    ...(targetPiece ? { captured: targetPiece.type } : move.captured ? { captured: move.captured } : {}),
+  };
+
+  const notation = formatXiangqiMove(state.board, moveWithCapture);
+  const nextBoard = applyOnBoard(state.board, moveWithCapture);
   const nextTurn = opp(state.turn);
   const inCheck = isGeneralInCheck(nextBoard, nextTurn);
   const nextMoves = getLegalXiangqiMoves(nextBoard, nextTurn);
+  const halfmoveClock = moveWithCapture.captured ? 0 : (state.halfmoveClock ?? 0) + 1;
+  const fullmoveNumber = (state.fullmoveNumber ?? 1) + (state.turn === "b" ? 1 : 0);
 
   let status: XiangqiSnapshot["status"] = "playing";
   let winner: XiangqiSide | null = null;
   if (nextMoves.length === 0) {
     status = "win";
     winner = state.turn;
-  } else if (state.moveLog.length >= 240) {
+  } else if (halfmoveClock >= 120 || state.moveLog.length >= 400) {
     status = "draw";
+  }
+
+  const moveHistory = [...(state.moveHistory ?? []), moveWithCapture];
+
+  let moveComments = state.moveComments;
+  if (moveComments && state.futureMoves && state.futureMoves.length > 0) {
+    const nextStep = moveHistory.length;
+    const trimmed: Record<number, string> = {};
+    for (const [k, v] of Object.entries(moveComments)) {
+      const n = Number(k);
+      if (n < nextStep) trimmed[n] = v;
+    }
+    moveComments = Object.keys(trimmed).length > 0 ? trimmed : undefined;
   }
 
   return {
     ...state,
     board: nextBoard,
     turn: nextTurn,
-    lastMove: { from: [...move.from] as [number, number], to: [...move.to] as [number, number] },
+    halfmoveClock,
+    fullmoveNumber,
+    lastMove: {
+      from: [...moveWithCapture.from] as [number, number],
+      to: [...moveWithCapture.to] as [number, number],
+    },
     moveLog: [...state.moveLog, notation],
     status,
     winner,
     inCheck,
     history,
+    initialSnapshot,
+    moveHistory,
+    futureMoves: undefined,
+    futureMoveLog: undefined,
+    moveComments,
   };
 }
 
@@ -319,10 +470,166 @@ export function undoXiangqiMove(state: XiangqiState, steps = 1): XiangqiState {
   const count = Math.min(steps, state.history.length);
   const history = state.history.slice(0, state.history.length - count);
   const prev = state.history[state.history.length - count];
+  const moveHistory = state.moveHistory
+    ? state.moveHistory.slice(0, Math.max(0, state.moveHistory.length - count))
+    : undefined;
   return {
     ...state,
     ...cloneXiangqiSnapshot(prev),
     history,
+    moveHistory,
+    futureMoves: undefined,
+    futureMoveLog: undefined,
+  };
+}
+
+export function getCurrentXiangqiStep(state: XiangqiState): number {
+  return state.moveHistory ? state.moveHistory.length : state.moveLog.length;
+}
+
+export function getTotalXiangqiMoves(state: XiangqiState): number {
+  return getCurrentXiangqiStep(state) + (state.futureMoves?.length ?? 0);
+}
+
+/**
+ * Step backward by `count` plies without discarding future moves (enables replay/review).
+ */
+export function stepBackXiangqi(state: XiangqiState, count = 1): XiangqiState {
+  const curStep = getCurrentXiangqiStep(state);
+  if (curStep === 0 || count <= 0) return state;
+  const steps = Math.min(count, curStep);
+
+  if (
+    steps <= state.history.length &&
+    state.moveHistory &&
+    state.moveHistory.length === curStep
+  ) {
+    const targetIdx = state.history.length - steps;
+    const prev = state.history[targetIdx];
+    const poppedMoves = state.moveHistory.slice(curStep - steps);
+    const poppedLogs = state.moveLog.slice(state.moveLog.length - steps);
+    const futureMoves = [...poppedMoves, ...(state.futureMoves ?? [])];
+    const futureMoveLog = [...poppedLogs, ...(state.futureMoveLog ?? [])];
+    return {
+      ...state,
+      ...cloneXiangqiSnapshot(prev),
+      history: state.history.slice(0, targetIdx),
+      moveHistory: state.moveHistory.slice(0, curStep - steps),
+      futureMoves: futureMoves.length > 0 ? futureMoves : undefined,
+      futureMoveLog: futureMoveLog.length > 0 ? futureMoveLog : undefined,
+    };
+  }
+
+  return jumpToXiangqiStep(state, curStep - steps);
+}
+
+/**
+ * Step forward by `count` plies along `futureMoves`.
+ */
+export function stepForwardXiangqi(state: XiangqiState, count = 1): XiangqiState {
+  const future = state.futureMoves;
+  if (!future || future.length === 0 || count <= 0) return state;
+  const steps = Math.min(count, future.length);
+  const futureLogs = state.futureMoveLog;
+  const savedComments = state.moveComments;
+
+  let cur: XiangqiState = state;
+  for (let i = 0; i < steps; i++) {
+    cur = makeXiangqiMove(cur, future[i]);
+  }
+
+  const remainingMoves = future.slice(steps);
+  const remainingLogs = futureLogs ? futureLogs.slice(steps) : undefined;
+  return {
+    ...cur,
+    futureMoves: remainingMoves.length > 0 ? remainingMoves : undefined,
+    futureMoveLog: remainingLogs && remainingLogs.length > 0 ? remainingLogs : undefined,
+    moveComments: savedComments,
+  };
+}
+
+/**
+ * Jump cleanly to any ply index (0 .. totalMoves) while preserving the full timeline.
+ */
+export function jumpToXiangqiStep(state: XiangqiState, targetStep: number): XiangqiState {
+  const curStep = getCurrentXiangqiStep(state);
+  const total = getTotalXiangqiMoves(state);
+  const clamped = Math.max(0, Math.min(total, Math.floor(targetStep)));
+  if (clamped === curStep) return state;
+
+  if (
+    clamped < curStep &&
+    curStep - clamped <= state.history.length &&
+    state.moveHistory &&
+    state.moveHistory.length === curStep
+  ) {
+    return stepBackXiangqi(state, curStep - clamped);
+  }
+
+  if (clamped > curStep && state.futureMoves && clamped - curStep <= state.futureMoves.length) {
+    return stepForwardXiangqi(state, clamped - curStep);
+  }
+
+  const allMoves = [...(state.moveHistory ?? []), ...(state.futureMoves ?? [])];
+  if (allMoves.length === 0) return state;
+
+  const baseSnap = state.initialSnapshot ?? createInitialXiangqiSnapshot();
+  const savedComments = state.moveComments;
+  let cur = createXiangqiFromSnapshot(
+    baseSnap,
+    state.mode,
+    state.difficulty,
+    state.playerSide,
+    state.meta,
+  );
+
+  for (let i = 0; i < clamped && i < allMoves.length; i++) {
+    cur = makeXiangqiMove(cur, allMoves[i]);
+  }
+
+  const remainingMoves = allMoves.slice(clamped);
+  let remainingLogs: string[] | undefined;
+  if (remainingMoves.length > 0) {
+    const allLogs = [...state.moveLog, ...(state.futureMoveLog ?? [])];
+    if (allLogs.length === allMoves.length) {
+      remainingLogs = allLogs.slice(clamped);
+    } else {
+      let temp = cur;
+      remainingLogs = [];
+      for (const m of remainingMoves) {
+        temp = makeXiangqiMove(temp, m);
+        remainingLogs.push(temp.moveLog[temp.moveLog.length - 1]);
+      }
+    }
+  }
+
+  return {
+    ...cur,
+    futureMoves: remainingMoves.length > 0 ? remainingMoves : undefined,
+    futureMoveLog: remainingLogs && remainingLogs.length > 0 ? remainingLogs : undefined,
+    moveComments: savedComments,
+  };
+}
+
+/**
+ * Discard future moves and continue playing from the current position.
+ */
+export function truncateXiangqiFuture(state: XiangqiState): XiangqiState {
+  if (!state.futureMoves || state.futureMoves.length === 0) return state;
+  const curStep = getCurrentXiangqiStep(state);
+  let moveComments = state.moveComments;
+  if (moveComments) {
+    const trimmed: Record<number, string> = {};
+    for (const [k, v] of Object.entries(moveComments)) {
+      if (Number(k) <= curStep) trimmed[Number(k)] = v;
+    }
+    moveComments = Object.keys(trimmed).length > 0 ? trimmed : undefined;
+  }
+  return {
+    ...state,
+    futureMoves: undefined,
+    futureMoveLog: undefined,
+    moveComments,
   };
 }
 

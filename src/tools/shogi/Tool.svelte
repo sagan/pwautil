@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import {
     loadOrCreateGameSession,
     persistGameSession,
@@ -20,14 +20,21 @@
   import { t } from "../../lib/i18n/i18n.svelte";
   import {
     HAND_ORDER,
+    createInitialShogiSnapshot,
     createNewShogi,
     findBestShogiMove,
+    getCurrentShogiStep,
     getLegalShogiMoves,
     getShogiHandLabel,
     getShogiLabel,
     getShogiPromotedLabel,
+    getTotalShogiMoves,
     isValidShogiState,
+    jumpToShogiStep,
     makeShogiMove,
+    stepBackShogi,
+    stepForwardShogi,
+    truncateShogiFuture,
     undoShogiMove,
     type ShogiDifficulty,
     type ShogiHandType,
@@ -36,6 +43,15 @@
     type ShogiSide,
     type ShogiState,
   } from "./engine";
+  import {
+    decodeShogiFileBuffer,
+    downloadShogiFile,
+    exportGameToCsa,
+    exportGameToKi2,
+    exportGameToKifu,
+    importShogiText,
+    snapshotToSfen,
+  } from "./formats";
 
   const TOOL_ID = "shogi" as const;
   const RANK_KANJI = ["一", "二", "三", "四", "五", "六", "七", "八", "九"];
@@ -50,11 +66,64 @@
   let flipped = $state(false);
   let aiThinking = $state(false);
 
+  // Replay & Timeline state
+  let replaying = $state(false);
+  let replaySpeedMs = $state(800);
+  let replayTimer: ReturnType<typeof setInterval> | null = null;
+
+  // Import / Export / Toast state
+  let fileInput = $state<HTMLInputElement | null>(null);
+  let dragActive = $state(false);
+  let showIoPanel = $state(false);
+  let importText = $state("");
+  let toastMsg = $state<string | null>(null);
+  let kifuCopied = $state(false);
+  let sfenCopied = $state(false);
+  let moveListEl = $state<HTMLDivElement | null>(null);
+
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let aiTimer: ReturnType<typeof setTimeout> | null = null;
+  let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
   let topSide = $derived<ShogiSide>(flipped ? "s" : "g");
   let bottomSide = $derived<ShogiSide>(flipped ? "g" : "s");
+
+  let currentStep = $derived(getCurrentShogiStep(game));
+  let totalMoves = $derived(getTotalShogiMoves(game));
+  let isReviewing = $derived((game.futureMoves?.length ?? 0) > 0);
+  let currentSfen = $derived(snapshotToSfen(game, currentStep + 1));
+  let allMoveLogs = $derived([...game.moveLog, ...(game.futureMoveLog ?? [])]);
+
+  interface MoveRowDisplay {
+    rowNum: number;
+    first?: { notation: string; ply: number };
+    second?: { notation: string; ply: number };
+  }
+
+  let moveRows = $derived.by((): MoveRowDisplay[] => {
+    const initSnap = game.initialSnapshot ?? createInitialShogiSnapshot();
+    let turn: ShogiSide = initSnap.turn;
+    const rows: MoveRowDisplay[] = [];
+    let rowNum = 1;
+
+    for (let i = 0; i < allMoveLogs.length; i++) {
+      const ply = i + 1;
+      const notation = allMoveLogs[i];
+      if (turn === "s") {
+        rows.push({ rowNum, first: { notation, ply } });
+        turn = "g";
+      } else {
+        if (rows.length === 0 || rows[rows.length - 1].second) {
+          rows.push({ rowNum, second: { notation, ply } });
+        } else {
+          rows[rows.length - 1].second = { notation, ply };
+        }
+        turn = "s";
+        rowNum++;
+      }
+    }
+    return rows;
+  });
 
   let legalMoves = $derived(
     game.status === "playing" ? getLegalShogiMoves(game.board, game.hands, game.turn) : [],
@@ -84,8 +153,17 @@
     return map;
   });
 
+  function showToast(msg: string) {
+    toastMsg = msg;
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toastMsg = null;
+    }, 2600);
+  }
+
   function isHumanTurn(): boolean {
     if (aiThinking || game.status !== "playing") return false;
+    if (isReviewing) return true; // allow branching from any reviewed position
     if (game.mode === "ai" && game.turn !== game.playerSide) return false;
     return true;
   }
@@ -102,7 +180,7 @@
     const modeStr = s.mode === "ai" ? `AI (${t(`game.ai.${s.difficulty}`)})` : t("game.mode.pvp");
     return {
       summary: `${t("tool.shogi.name")} · ${modeStr} · ${statusSummary(s)}`,
-      inputPreview: `${t("game.moves")}: ${s.moveLog.length}`,
+      inputPreview: `${t("game.moves")}: ${getTotalShogiMoves(s)}`,
       outputPreview: s.moveLog.slice(-6).join(" ") || statusSummary(s),
     };
   }
@@ -127,6 +205,25 @@
     aiThinking = false;
   }
 
+  function stopReplay() {
+    if (replayTimer) {
+      clearInterval(replayTimer);
+      replayTimer = null;
+    }
+    replaying = false;
+  }
+
+  async function scrollActiveMoveIntoView() {
+    await tick();
+    if (!moveListEl) return;
+    const active = moveListEl.querySelector(".move-chip.active-move") as HTMLElement | null;
+    if (active) {
+      active.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    } else if (currentStep === 0) {
+      moveListEl.scrollTop = 0;
+    }
+  }
+
   function playShogiMoveSound(move: ShogiMove, next: ShogiState) {
     if (next.status === "win") {
       if (next.mode === "ai" && next.winner !== next.playerSide) playLoseSound();
@@ -146,6 +243,7 @@
 
   function maybeTriggerAi() {
     cancelAi();
+    if (replaying || isReviewing) return;
     if (game.mode !== "ai" || game.status !== "playing") return;
     if (game.turn === game.playerSide) return;
 
@@ -160,6 +258,7 @@
         game = next;
         playShogiMoveSound(best, next);
         scheduleSave(game.status !== "playing");
+        void scrollActiveMoveIntoView();
       }
     }, 80);
   }
@@ -169,6 +268,7 @@
     difficulty: ShogiDifficulty = game.difficulty,
     playerSide: ShogiSide = game.playerSide,
   ) {
+    stopReplay();
     cancelAi();
     selectedCell = null;
     selectedHand = null;
@@ -182,19 +282,165 @@
     maybeTriggerAi();
   }
 
+  // ==================== Timeline & Replay Controls ====================
+
+  function handleStepBack(count = 1) {
+    if (currentStep === 0 || aiThinking) return;
+    stopReplay();
+    cancelAi();
+    selectedCell = null;
+    selectedHand = null;
+    pendingPromo = null;
+    game = stepBackShogi(game, count);
+    playSelectSound();
+    scheduleSave();
+    void scrollActiveMoveIntoView();
+  }
+
+  function handleStepForward(count = 1, fromReplay = false) {
+    if (!game.futureMoves || game.futureMoves.length === 0) {
+      if (fromReplay) stopReplay();
+      return;
+    }
+    if (!fromReplay) stopReplay();
+    cancelAi();
+    selectedCell = null;
+    selectedHand = null;
+    pendingPromo = null;
+
+    const nextMove = game.futureMoves[Math.min(count, game.futureMoves.length) - 1];
+    const next = stepForwardShogi(game, count);
+    game = next;
+    if (nextMove) {
+      playShogiMoveSound(nextMove, next);
+    } else {
+      playSelectSound();
+    }
+    void scrollActiveMoveIntoView();
+
+    if (!next.futureMoves || next.futureMoves.length === 0) {
+      if (fromReplay) {
+        stopReplay();
+        scheduleSave();
+      }
+    }
+    if (!fromReplay) scheduleSave();
+  }
+
+  function handleJumpStep(step: number) {
+    if (aiThinking) return;
+    const clamped = Math.max(0, Math.min(totalMoves, Math.floor(step)));
+    if (clamped === currentStep) return;
+    stopReplay();
+    cancelAi();
+    selectedCell = null;
+    selectedHand = null;
+    pendingPromo = null;
+    game = jumpToShogiStep(game, clamped);
+    playSelectSound();
+    scheduleSave();
+    void scrollActiveMoveIntoView();
+  }
+
+  function toggleReplay() {
+    if (replaying) {
+      stopReplay();
+      scheduleSave();
+      return;
+    }
+    if (totalMoves === 0 || aiThinking) return;
+    cancelAi();
+    selectedCell = null;
+    selectedHand = null;
+    pendingPromo = null;
+
+    if (currentStep >= totalMoves) {
+      game = jumpToShogiStep(game, 0);
+      void scrollActiveMoveIntoView();
+    }
+
+    replaying = true;
+    replayTimer = setInterval(() => {
+      if (!game.futureMoves || game.futureMoves.length === 0) {
+        stopReplay();
+        scheduleSave();
+        return;
+      }
+      handleStepForward(1, true);
+    }, replaySpeedMs);
+  }
+
+  function updateReplaySpeed(nextMs: number) {
+    replaySpeedMs = nextMs;
+    if (replaying) {
+      stopReplay();
+      toggleReplay();
+    }
+  }
+
+  function handleContinueFromHere() {
+    stopReplay();
+    cancelAi();
+    selectedCell = null;
+    selectedHand = null;
+    pendingPromo = null;
+    game = truncateShogiFuture(game);
+    scheduleSave(true);
+    playSelectSound();
+    showToast(t("game.shogi.continuedFromStep").replace("{step}", String(currentStep)));
+    maybeTriggerAi();
+  }
+
+  function handleKeydown(e: KeyboardEvent) {
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT")
+    ) {
+      return;
+    }
+    if (totalMoves === 0) return;
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      handleStepBack(1);
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      handleStepForward(1);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      handleJumpStep(0);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      handleJumpStep(totalMoves);
+    } else if (e.key === " ") {
+      e.preventDefault();
+      toggleReplay();
+    }
+  }
+
+  // ==================== Board Interaction ====================
+
   function commitMove(move: ShogiMove) {
-    const next = makeShogiMove(game, move);
+    if (replaying) stopReplay();
+    const branching = isReviewing;
+    const baseState =
+      branching && game.mode === "ai" && game.turn !== game.playerSide
+        ? { ...game, playerSide: game.turn }
+        : game;
+    const next = makeShogiMove(baseState, move);
     game = next;
     selectedCell = null;
     selectedHand = null;
     pendingPromo = null;
     playShogiMoveSound(move, next);
     scheduleSave(game.status !== "playing");
+    void scrollActiveMoveIntoView();
     maybeTriggerAi();
   }
 
   function handleHandClick(side: ShogiSide, type: ShogiHandType) {
     if (!isHumanTurn()) return;
+    if (replaying) stopReplay();
     if (side !== game.turn) return;
     if (game.hands[side][type] <= 0) return;
 
@@ -210,6 +456,7 @@
 
   function handleCellClick(r: number, c: number) {
     if (!isHumanTurn()) return;
+    if (replaying) stopReplay();
     pendingPromo = null;
 
     if (selectedCell || selectedHand) {
@@ -247,14 +494,132 @@
   }
 
   function handleUndo() {
+    stopReplay();
     cancelAi();
     selectedCell = null;
     selectedHand = null;
     pendingPromo = null;
-    const steps = game.mode === "ai" && game.turn === game.playerSide && game.history.length >= 2 ? 2 : 1;
+    const steps =
+      !isReviewing && game.mode === "ai" && game.turn === game.playerSide && game.history.length >= 2
+        ? 2
+        : 1;
     game = undoShogiMove(game, steps);
     playUndoSound();
     scheduleSave();
+  }
+
+  // ==================== KIF(U) / CSA / KI2 / SFEN Import & Export ====================
+
+  function fileStamp(): string {
+    return new Date().toISOString().slice(0, 10).replace(/-/g, "");
+  }
+
+  function handleSaveKifu() {
+    const snap = $state.snapshot(game);
+    const content = exportGameToKifu(snap);
+    downloadShogiFile(content, `shogi-${fileStamp()}-${getTotalShogiMoves(snap)}moves.kifu`);
+  }
+
+  function handleSaveCsa() {
+    const snap = $state.snapshot(game);
+    const content = exportGameToCsa(snap);
+    downloadShogiFile(content, `shogi-${fileStamp()}-${getTotalShogiMoves(snap)}moves.csa`);
+  }
+
+  function handleSaveKi2() {
+    const snap = $state.snapshot(game);
+    const content = exportGameToKi2(snap);
+    downloadShogiFile(content, `shogi-${fileStamp()}-${getTotalShogiMoves(snap)}moves.ki2`);
+  }
+
+  async function handleCopyKifu() {
+    const content = exportGameToKifu($state.snapshot(game));
+    try {
+      await navigator.clipboard.writeText(content);
+      kifuCopied = true;
+      setTimeout(() => (kifuCopied = false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  }
+
+  async function handleCopySfen() {
+    const sfen = snapshotToSfen($state.snapshot(game), currentStep + 1);
+    try {
+      await navigator.clipboard.writeText(sfen);
+      sfenCopied = true;
+      setTimeout(() => (sfenCopied = false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  }
+
+  function applyImportedText(text: string, filename?: string) {
+    try {
+      const res = importShogiText(text, filename, {
+        mode: game.mode,
+        difficulty: game.difficulty,
+        playerSide: game.playerSide,
+      });
+
+      stopReplay();
+      cancelAi();
+      selectedCell = null;
+      selectedHand = null;
+      pendingPromo = null;
+
+      // In AI mode, align playerSide with current turn so user can play or review immediately
+      const nextState: ShogiState =
+        res.state.mode === "ai" ? { ...res.state, playerSide: res.state.turn } : res.state;
+
+      const session = startNewGameSessionId(TOOL_ID);
+      docId = session.docId;
+      createdAt = session.createdAt;
+      game = nextState;
+      flipped = nextState.mode === "ai" && nextState.playerSide === "g";
+      scheduleSave(true);
+      playSelectSound();
+      void scrollActiveMoveIntoView();
+
+      const msg = t("game.shogi.importSuccess")
+        .replace("{format}", res.format.toUpperCase())
+        .replace("{moves}", String(res.appliedMoves));
+      showToast(msg);
+      showIoPanel = false;
+      importText = "";
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      showToast(`${t("game.shogi.importError")}: ${detail}`);
+    }
+  }
+
+  async function handleImportFile(file: File) {
+    const buf = await file.arrayBuffer();
+    const text = decodeShogiFileBuffer(buf);
+    applyImportedText(text, file.name);
+  }
+
+  function onFileInputChange(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = "";
+    if (file) void handleImportFile(file);
+  }
+
+  function onBoardDragOver(e: DragEvent) {
+    e.preventDefault();
+    dragActive = true;
+  }
+
+  function onBoardDragLeave() {
+    dragActive = false;
+  }
+
+  function onBoardDrop(e: DragEvent) {
+    e.preventDefault();
+    dragActive = false;
+    const file = e.dataTransfer?.files?.[0];
+    if (file) void handleImportFile(file);
   }
 
   onMount(async () => {
@@ -273,7 +638,9 @@
   });
 
   onDestroy(() => {
+    stopReplay();
     cancelAi();
+    if (toastTimer) clearTimeout(toastTimer);
     if (saveTimer) {
       clearTimeout(saveTimer);
       scheduleSave(true);
@@ -305,6 +672,8 @@
     return side === "s" ? t("game.shogi.senteLabel") : t("game.shogi.goteLabel");
   }
 </script>
+
+<svelte:window onkeydown={handleKeydown} />
 
 <div class="game-shell">
   <div class="panel toolbar game-toolbar">
@@ -370,11 +739,44 @@
   </div>
 
   <div class="shogi-layout">
-    <div class="panel board-panel">
+    <div
+      class="panel board-panel"
+      class:drag-over={dragActive}
+      role="region"
+      aria-label={t("tool.shogi.name")}
+      ondragover={onBoardDragOver}
+      ondragleave={onBoardDragLeave}
+      ondrop={onBoardDrop}
+    >
+      <input
+        bind:this={fileInput}
+        type="file"
+        accept=".kif,.kifu,.csa,.ki2,.ki2u,.sfen,.usi,.txt,.json,text/plain"
+        class="sr-only"
+        onchange={onFileInputChange}
+      />
+
+      {#if game.meta && (game.meta.event || game.meta.sente || game.meta.gote || game.meta.handicap)}
+        <div class="kifu-meta-bar">
+          {#if game.meta.event}<strong>{game.meta.event}</strong>{/if}
+          {#if game.meta.sente || game.meta.gote}
+            <span>▲ {game.meta.sente ?? "?"} vs △ {game.meta.gote ?? "?"}</span>
+          {/if}
+          {#if game.meta.handicap && game.meta.handicap !== "平手"}
+            <span>{game.meta.handicap}</span>
+          {/if}
+          {#if game.meta.result}
+            <span class="meta-result">{game.meta.result}</span>
+          {/if}
+        </div>
+      {/if}
+
       <div class="status-bar">
         <span class="turn-indicator" class:in-check={game.inCheck}>
           {#if aiThinking}
             {t("game.aiThinking")}
+          {:else if toastMsg}
+            <span class="toast-msg">{toastMsg}</span>
           {:else}
             {statusSummary(game)}
             {#if game.inCheck && game.status === "playing"}
@@ -382,7 +784,13 @@
             {/if}
           {/if}
         </span>
-        <span class="move-count">{t("game.moves")}: {game.moveLog.length}</span>
+        <span class="move-count">
+          {#if isReviewing}
+            {t("game.shogi.reviewing")} · {currentStep}/{totalMoves}
+          {:else}
+            {t("game.moves")}: {totalMoves}
+          {/if}
+        </span>
       </div>
 
       <!-- Top player's captured hand (駒台) -->
@@ -628,19 +1036,257 @@
           {/if}
         </div>
       </div>
+
+      <!-- Playback & Timeline Navigation Bar -->
+      {#if totalMoves > 0}
+        <div class="replay-bar">
+          <div class="replay-btns">
+            <button
+              type="button"
+              class="btn btn-sm replay-btn"
+              onclick={() => handleJumpStep(0)}
+              disabled={currentStep === 0 || aiThinking}
+              title={t("game.shogi.jumpStart")}
+              aria-label={t("game.shogi.jumpStart")}
+            >
+              ⏮
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm replay-btn"
+              onclick={() => handleStepBack(5)}
+              disabled={currentStep === 0 || aiThinking}
+              title={t("game.shogi.back5")}
+              aria-label={t("game.shogi.back5")}
+            >
+              ⏪
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm replay-btn"
+              onclick={() => handleStepBack(1)}
+              disabled={currentStep === 0 || aiThinking}
+              title={t("game.shogi.stepBack")}
+              aria-label={t("game.shogi.stepBack")}
+            >
+              ◀
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm replay-btn {replaying ? 'btn-primary' : ''}"
+              onclick={toggleReplay}
+              disabled={aiThinking}
+              title={replaying ? t("game.shogi.pauseReplay") : t("game.shogi.playReplay")}
+              aria-label={replaying ? t("game.shogi.pauseReplay") : t("game.shogi.playReplay")}
+            >
+              {replaying ? "⏸" : "▶"}
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm replay-btn"
+              onclick={() => handleStepForward(1)}
+              disabled={!isReviewing || aiThinking}
+              title={t("game.shogi.stepForward")}
+              aria-label={t("game.shogi.stepForward")}
+            >
+              ▸
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm replay-btn"
+              onclick={() => handleStepForward(5)}
+              disabled={!isReviewing || aiThinking}
+              title={t("game.shogi.forward5")}
+              aria-label={t("game.shogi.forward5")}
+            >
+              ⏩
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm replay-btn"
+              onclick={() => handleJumpStep(totalMoves)}
+              disabled={!isReviewing || aiThinking}
+              title={t("game.shogi.jumpEnd")}
+              aria-label={t("game.shogi.jumpEnd")}
+            >
+              ⏭
+            </button>
+          </div>
+
+          <input
+            type="range"
+            class="replay-slider"
+            min="0"
+            max={totalMoves}
+            value={currentStep}
+            disabled={aiThinking}
+            oninput={(e) => handleJumpStep(Number((e.currentTarget as HTMLInputElement).value))}
+            aria-label={t("game.shogi.jumpStep")}
+          />
+
+          <div class="replay-right">
+            <label class="step-jump-label">
+              <input
+                type="number"
+                class="step-input"
+                min="0"
+                max={totalMoves}
+                value={currentStep}
+                disabled={aiThinking}
+                onchange={(e) => handleJumpStep(Number((e.currentTarget as HTMLInputElement).value))}
+                aria-label={t("game.shogi.jumpStep")}
+              />
+              <span class="step-total">/ {totalMoves}</span>
+            </label>
+
+            <select
+              class="select select-sm speed-select"
+              value={replaySpeedMs}
+              onchange={(e) => updateReplaySpeed(Number((e.currentTarget as HTMLSelectElement).value))}
+              aria-label={t("game.shogi.replaySpeed")}
+            >
+              <option value={350}>{t("game.shogi.speedFast")}</option>
+              <option value={800}>{t("game.shogi.speedNormal")}</option>
+              <option value={1500}>{t("game.shogi.speedSlow")}</option>
+            </select>
+
+            {#if isReviewing}
+              <button
+                type="button"
+                class="btn btn-sm btn-primary"
+                onclick={handleContinueFromHere}
+                disabled={aiThinking}
+                title={t("game.shogi.continueHereTip")}
+              >
+                {t("game.shogi.continueHere")}
+              </button>
+            {/if}
+          </div>
+        </div>
+      {/if}
+
+      <!-- File Save / Import Footer -->
+      <div class="board-footer">
+        <div class="io-actions">
+          <button type="button" class="btn btn-sm" onclick={() => fileInput?.click()}>
+            {t("game.shogi.importFile")}
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm {showIoPanel ? 'btn-primary' : ''}"
+            onclick={() => (showIoPanel = !showIoPanel)}
+          >
+            {t("game.shogi.pasteRecord")}
+          </button>
+          <button type="button" class="btn btn-sm" onclick={handleSaveKifu}>
+            {t("game.shogi.saveKifu")}
+          </button>
+          <button type="button" class="btn btn-sm" onclick={handleSaveCsa}>
+            {t("game.shogi.saveCsa")}
+          </button>
+          <button type="button" class="btn btn-sm" onclick={handleSaveKi2}>
+            {t("game.shogi.saveKi2")}
+          </button>
+          <button type="button" class="btn btn-sm" onclick={handleCopyKifu}>
+            {kifuCopied ? t("game.shogi.kifuCopied") : t("game.shogi.copyKifu")}
+          </button>
+        </div>
+      </div>
+
+      {#if showIoPanel}
+        <div class="io-drawer">
+          <div class="io-row">
+            <span class="io-label">SFEN</span>
+            <input
+              type="text"
+              class="io-sfen-input mono"
+              value={currentSfen}
+              readonly
+              onclick={(e) => (e.currentTarget as HTMLInputElement).select()}
+            />
+            <button type="button" class="btn btn-sm" onclick={handleCopySfen}>
+              {sfenCopied ? t("game.shogi.sfenCopied") : t("common.copy")}
+            </button>
+          </div>
+
+          <div class="io-import-box">
+            <textarea
+              class="io-textarea mono"
+              rows="4"
+              bind:value={importText}
+              placeholder={t("game.shogi.pastePlaceholder")}
+            ></textarea>
+            <div class="io-import-footer">
+              <span class="io-hint">{t("game.shogi.importHint")}</span>
+              <div class="io-import-btns">
+                <button type="button" class="btn btn-sm" onclick={() => (showIoPanel = false)}>
+                  {t("common.cancel")}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-sm btn-primary"
+                  disabled={!importText.trim()}
+                  onclick={() => applyImportedText(importText)}
+                >
+                  {t("game.shogi.importNow")}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      {/if}
     </div>
 
     <div class="panel log-panel">
-      <div class="log-title">{t("game.moveHistory")}</div>
-      {#if game.moveLog.length === 0}
+      <div class="log-header">
+        <span class="log-title">{t("game.moveHistory")}</span>
+        {#if totalMoves > 0}
+          <button
+            type="button"
+            class="btn btn-xs start-pos-btn"
+            class:active-move={currentStep === 0}
+            onclick={() => handleJumpStep(0)}
+          >
+            {t("game.shogi.startPos")}
+          </button>
+        {/if}
+      </div>
+      {#if totalMoves === 0}
         <p class="log-empty">{t("game.noMovesYet")}</p>
       {:else}
-        <div class="move-list mono">
-          {#each Array(Math.ceil(game.moveLog.length / 2)) as _, idx}
+        <div class="move-list mono" bind:this={moveListEl}>
+          {#each moveRows as row}
             <div class="move-row">
-              <span class="move-num">{idx + 1}.</span>
-              <span>{game.moveLog[idx * 2] ?? ""}</span>
-              <span>{game.moveLog[idx * 2 + 1] ?? ""}</span>
+              <span class="move-num">{row.rowNum}.</span>
+              {#if row.first}
+                {@const fPly = row.first.ply}
+                <button
+                  type="button"
+                  class="move-chip"
+                  class:active-move={currentStep === fPly}
+                  class:future-move={fPly > currentStep}
+                  onclick={() => handleJumpStep(fPly)}
+                >
+                  {row.first.notation}
+                </button>
+              {:else}
+                <span class="move-placeholder">...</span>
+              {/if}
+
+              {#if row.second}
+                {@const sPly = row.second.ply}
+                <button
+                  type="button"
+                  class="move-chip"
+                  class:active-move={currentStep === sPly}
+                  class:future-move={sPly > currentStep}
+                  onclick={() => handleJumpStep(sPly)}
+                >
+                  {row.second.notation}
+                </button>
+              {:else}
+                <span></span>
+              {/if}
             </div>
           {/each}
         </div>
@@ -676,7 +1322,7 @@
 
   .shogi-layout {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 240px;
+    grid-template-columns: minmax(0, 1fr) 260px;
     gap: 14px;
     align-items: start;
   }
@@ -692,6 +1338,44 @@
     flex-direction: column;
     align-items: center;
     gap: 10px;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  .board-panel.drag-over {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px var(--primary-soft);
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .kifu-meta-bar {
+    width: 100%;
+    max-width: 556px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 12.5px;
+    padding: 6px 10px;
+    border-radius: var(--radius-md);
+    background: var(--bg-subtle);
+    color: var(--text);
+  }
+
+  .meta-result {
+    font-weight: 700;
+    color: var(--primary);
   }
 
   .status-bar {
@@ -700,6 +1384,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 8px;
     font-size: 13.5px;
     font-weight: 600;
   }
@@ -708,10 +1393,16 @@
     color: var(--danger);
   }
 
+  .toast-msg {
+    color: var(--primary);
+    font-weight: 600;
+  }
+
   .move-count {
     font-size: 12px;
     color: var(--text-muted);
     font-weight: 500;
+    white-space: nowrap;
   }
 
   .hand-tray {
@@ -830,18 +1521,198 @@
     font-weight: 600;
   }
 
+  /* Replay & Timeline Bar */
+  .replay-bar {
+    width: 100%;
+    max-width: 556px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: var(--radius-md);
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+  }
+
+  .replay-btns {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+
+  .replay-btn {
+    min-width: 34px;
+    padding: 4px 8px;
+    font-size: 13px;
+  }
+
+  .replay-slider {
+    width: 100%;
+    accent-color: var(--primary);
+    cursor: pointer;
+  }
+
+  .replay-right {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .step-jump-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+
+  .step-input {
+    width: 56px;
+    padding: 2px 6px;
+    font-size: 12.5px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--bg);
+    color: var(--text);
+    text-align: center;
+  }
+
+  .step-total {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .speed-select {
+    font-size: 12px;
+    padding: 3px 6px;
+  }
+
+  /* File Save / Import Controls */
+  .board-footer {
+    width: 100%;
+    max-width: 556px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+  }
+
+  .io-actions {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .io-drawer {
+    width: 100%;
+    max-width: 556px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: var(--radius-md);
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+  }
+
+  .io-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .io-label {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-muted);
+    min-width: 38px;
+  }
+
+  .io-sfen-input {
+    flex: 1;
+    min-width: 0;
+    padding: 4px 8px;
+    font-size: 12px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--bg);
+    color: var(--text);
+  }
+
+  .io-import-box {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .io-textarea {
+    width: 100%;
+    resize: vertical;
+    padding: 8px;
+    font-size: 12px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--bg);
+    color: var(--text);
+    box-sizing: border-box;
+  }
+
+  .io-import-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .io-hint {
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+
+  .io-import-btns {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  /* Move History Panel */
   .log-panel {
-    max-height: 640px;
+    max-height: 700px;
     display: flex;
     flex-direction: column;
     gap: 8px;
   }
 
+  .log-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 6px;
+  }
+
   .log-title {
     font-weight: 600;
     font-size: 13.5px;
-    border-bottom: 1px solid var(--border);
-    padding-bottom: 6px;
+  }
+
+  .start-pos-btn {
+    font-size: 11.5px;
+    padding: 2px 7px;
+  }
+
+  .start-pos-btn.active-move {
+    background: var(--primary);
+    color: #ffffff;
+    border-color: var(--primary);
   }
 
   .log-empty {
@@ -854,7 +1725,7 @@
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 3px;
     font-size: 12.5px;
   }
 
@@ -862,6 +1733,7 @@
     display: grid;
     grid-template-columns: 30px 1fr 1fr;
     gap: 4px;
+    align-items: center;
     padding: 2px 4px;
     border-radius: 4px;
   }
@@ -872,5 +1744,40 @@
 
   .move-num {
     color: var(--text-muted);
+    font-size: 12px;
+  }
+
+  .move-placeholder {
+    color: var(--text-muted);
+    padding: 2px 6px;
+  }
+
+  .move-chip {
+    border: none;
+    background: transparent;
+    color: var(--text);
+    text-align: left;
+    padding: 3px 5px;
+    border-radius: 4px;
+    font-family: inherit;
+    font-size: inherit;
+    cursor: pointer;
+    transition: background-color 0.12s ease, color 0.12s ease;
+  }
+
+  .move-chip:hover {
+    background: var(--primary-soft);
+    color: var(--primary);
+  }
+
+  .move-chip.future-move {
+    opacity: 0.52;
+  }
+
+  .move-chip.active-move {
+    background: var(--primary);
+    color: #ffffff;
+    font-weight: 700;
+    opacity: 1;
   }
 </style>

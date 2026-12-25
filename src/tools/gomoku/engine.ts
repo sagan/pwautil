@@ -3,11 +3,33 @@ export type GomokuDifficulty = "easy" | "medium" | "hard" | "master";
 export type GomokuMode = "ai" | "pvp";
 
 export const GOMOKU_SIZE = 15;
+export const GOMOKU_COLS = "ABCDEFGHIJKLMNO";
+
+export interface GomokuMeta {
+  title?: string;
+  event?: string;
+  black?: string;
+  white?: string;
+  date?: string;
+  result?: string;
+  rule?: string;
+  comment?: string;
+}
+
+export interface GomokuSetupStones {
+  black: [number, number][];
+  white: [number, number][];
+}
 
 export interface GomokuState {
   board: GomokuStone[][];
   turn: 1 | 2;
   moves: [number, number][];
+  futureMoves?: [number, number][];
+  setupStones?: GomokuSetupStones;
+  initialTurn?: 1 | 2;
+  meta?: GomokuMeta;
+  moveComments?: Record<number, string>;
   status: "playing" | "win" | "draw";
   winner: 1 | 2 | null;
   winLine: [number, number][];
@@ -16,21 +38,77 @@ export interface GomokuState {
   playerStone: 1 | 2;
 }
 
+export function coordToGomokuNotation(r: number, c: number): string {
+  const col = GOMOKU_COLS[c] ?? "?";
+  const row = GOMOKU_SIZE - r;
+  return `${col}${row}`;
+}
+
+export function gomokuNotationToCoord(token: string): [number, number] | null {
+  const m = token.trim().match(/^([A-Oa-o])(\d{1,2})$/);
+  if (!m) return null;
+  const c = m[1].toUpperCase().charCodeAt(0) - 65;
+  const rowNum = parseInt(m[2], 10);
+  if (c < 0 || c >= GOMOKU_SIZE || rowNum < 1 || rowNum > GOMOKU_SIZE) return null;
+  const r = GOMOKU_SIZE - rowNum;
+  return [r, c];
+}
+
+export function stoneAtMoveIndex(index: number, initialTurn: 1 | 2 = 1): 1 | 2 {
+  return index % 2 === 0 ? initialTurn : initialTurn === 1 ? 2 : 1;
+}
+
+export function createEmptyGomokuBoard(): GomokuStone[][] {
+  return Array.from({ length: GOMOKU_SIZE }, () => Array<GomokuStone>(GOMOKU_SIZE).fill(0));
+}
+
 export function createNewGomoku(
   mode: GomokuMode = "ai",
   difficulty: GomokuDifficulty = "medium",
   playerStone: 1 | 2 = 1,
 ): GomokuState {
   return {
-    board: Array.from({ length: GOMOKU_SIZE }, () => Array<GomokuStone>(GOMOKU_SIZE).fill(0)),
+    board: createEmptyGomokuBoard(),
     turn: 1,
     moves: [],
+    futureMoves: [],
+    initialTurn: 1,
     status: "playing",
     winner: null,
     winLine: [],
     mode,
     difficulty,
     playerStone,
+  };
+}
+
+export function createGomokuFromSetup(options: {
+  mode?: GomokuMode;
+  difficulty?: GomokuDifficulty;
+  playerStone?: 1 | 2;
+  setupStones?: GomokuSetupStones;
+  initialTurn?: 1 | 2;
+  meta?: GomokuMeta;
+  moveComments?: Record<number, string>;
+}): GomokuState {
+  const initialTurn = options.initialTurn ?? 1;
+  const setup = options.setupStones;
+  const rebuilt = rebuildGomokuBoard([], setup, initialTurn);
+  return {
+    board: rebuilt.board,
+    turn: rebuilt.turn,
+    moves: [],
+    futureMoves: [],
+    setupStones: setup && (setup.black.length > 0 || setup.white.length > 0) ? setup : undefined,
+    initialTurn,
+    meta: options.meta,
+    moveComments: options.moveComments,
+    status: rebuilt.status,
+    winner: rebuilt.winner,
+    winLine: rebuilt.winLine,
+    mode: options.mode ?? "ai",
+    difficulty: options.difficulty ?? "medium",
+    playerStone: options.playerStone ?? initialTurn,
   };
 }
 
@@ -69,6 +147,79 @@ export function checkWinAt(board: GomokuStone[][], r: number, c: number): [numbe
   return null;
 }
 
+function isBoardFull(board: GomokuStone[][]): boolean {
+  for (let r = 0; r < GOMOKU_SIZE; r++) {
+    for (let c = 0; c < GOMOKU_SIZE; c++) {
+      if (board[r][c] === 0) return false;
+    }
+  }
+  return true;
+}
+
+export function rebuildGomokuBoard(
+  moves: [number, number][],
+  setupStones?: GomokuSetupStones,
+  initialTurn: 1 | 2 = 1,
+): {
+  board: GomokuStone[][];
+  turn: 1 | 2;
+  status: GomokuState["status"];
+  winner: 1 | 2 | null;
+  winLine: [number, number][];
+} {
+  const board = createEmptyGomokuBoard();
+  if (setupStones) {
+    for (const [r, c] of setupStones.black) {
+      if (r >= 0 && r < GOMOKU_SIZE && c >= 0 && c < GOMOKU_SIZE) board[r][c] = 1;
+    }
+    for (const [r, c] of setupStones.white) {
+      if (r >= 0 && r < GOMOKU_SIZE && c >= 0 && c < GOMOKU_SIZE) board[r][c] = 2;
+    }
+  }
+
+  let status: GomokuState["status"] = "playing";
+  let winner: 1 | 2 | null = null;
+  let winLine: [number, number][] = [];
+
+  for (let idx = 0; idx < moves.length; idx++) {
+    const [r, c] = moves[idx];
+    const stone = stoneAtMoveIndex(idx, initialTurn);
+    board[r][c] = stone;
+    if (status === "playing") {
+      const line = checkWinAt(board, r, c);
+      if (line) {
+        status = "win";
+        winner = stone;
+        winLine = line;
+      }
+    }
+  }
+
+  if (status === "playing" && isBoardFull(board)) {
+    status = "draw";
+  }
+
+  const turn = stoneAtMoveIndex(moves.length, initialTurn);
+  return { board, turn, status, winner, winLine };
+}
+
+function pruneCommentsAfter(
+  comments: Record<number, string> | undefined,
+  maxStep: number,
+): Record<number, string> | undefined {
+  if (!comments) return undefined;
+  const next: Record<number, string> = {};
+  let hasAny = false;
+  for (const [k, v] of Object.entries(comments)) {
+    const step = Number(k);
+    if (step <= maxStep && v) {
+      next[step] = v;
+      hasAny = true;
+    }
+  }
+  return hasAny ? next : undefined;
+}
+
 export function placeGomokuStone(state: GomokuState, r: number, c: number): GomokuState | null {
   if (state.status !== "playing") return null;
   if (r < 0 || r >= GOMOKU_SIZE || c < 0 || c >= GOMOKU_SIZE) return null;
@@ -84,7 +235,7 @@ export function placeGomokuStone(state: GomokuState, r: number, c: number): Gomo
   if (winLine) {
     status = "win";
     winner = state.turn;
-  } else if (moves.length >= GOMOKU_SIZE * GOMOKU_SIZE) {
+  } else if (isBoardFull(board)) {
     status = "draw";
   }
 
@@ -92,6 +243,8 @@ export function placeGomokuStone(state: GomokuState, r: number, c: number): Gomo
     ...state,
     board,
     moves,
+    futureMoves: [],
+    moveComments: pruneCommentsAfter(state.moveComments, state.moves.length),
     turn: state.turn === 1 ? 2 : 1,
     status,
     winner,
@@ -103,18 +256,61 @@ export function undoGomokuMove(state: GomokuState, steps = 1): GomokuState {
   if (state.moves.length === 0) return state;
   const count = Math.min(steps, state.moves.length);
   const nextMoves = state.moves.slice(0, state.moves.length - count);
-  const board = Array.from({ length: GOMOKU_SIZE }, () => Array<GomokuStone>(GOMOKU_SIZE).fill(0));
-  nextMoves.forEach(([r, c], idx) => {
-    board[r][c] = idx % 2 === 0 ? 1 : 2;
-  });
+  const initialTurn = state.initialTurn ?? 1;
+  const rebuilt = rebuildGomokuBoard(nextMoves, state.setupStones, initialTurn);
   return {
     ...state,
-    board,
+    ...rebuilt,
     moves: nextMoves,
-    turn: nextMoves.length % 2 === 0 ? 1 : 2,
-    status: "playing",
-    winner: null,
-    winLine: [],
+    futureMoves: [],
+    moveComments: pruneCommentsAfter(state.moveComments, nextMoves.length),
+  };
+}
+
+export function getCurrentGomokuStep(state: GomokuState): number {
+  return state.moves.length;
+}
+
+export function getTotalGomokuMoves(state: GomokuState): number {
+  return state.moves.length + (state.futureMoves?.length ?? 0);
+}
+
+export function getAllGomokuMoves(state: GomokuState): [number, number][] {
+  return [...state.moves, ...(state.futureMoves ?? [])];
+}
+
+export function jumpToGomokuStep(state: GomokuState, targetStep: number): GomokuState {
+  const allMoves = getAllGomokuMoves(state);
+  const clamped = Math.max(0, Math.min(allMoves.length, Math.floor(targetStep)));
+  if (clamped === state.moves.length) return state;
+
+  const nextMoves = allMoves.slice(0, clamped);
+  const nextFuture = allMoves.slice(clamped);
+  const initialTurn = state.initialTurn ?? 1;
+  const rebuilt = rebuildGomokuBoard(nextMoves, state.setupStones, initialTurn);
+
+  return {
+    ...state,
+    ...rebuilt,
+    moves: nextMoves,
+    futureMoves: nextFuture,
+  };
+}
+
+export function stepBackGomoku(state: GomokuState, steps = 1): GomokuState {
+  return jumpToGomokuStep(state, state.moves.length - steps);
+}
+
+export function stepForwardGomoku(state: GomokuState, steps = 1): GomokuState {
+  return jumpToGomokuStep(state, state.moves.length + steps);
+}
+
+export function truncateGomokuFuture(state: GomokuState): GomokuState {
+  if (!state.futureMoves || state.futureMoves.length === 0) return state;
+  return {
+    ...state,
+    futureMoves: [],
+    moveComments: pruneCommentsAfter(state.moveComments, state.moves.length),
   };
 }
 

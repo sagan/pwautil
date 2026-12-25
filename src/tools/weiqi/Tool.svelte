@@ -21,12 +21,17 @@
     formatGoCoord,
     getColLabel,
     getStarPoints,
+    getTotalGoMoves,
     isLegalGoMove,
     isValidGoState,
+    jumpToGoStep,
     passGoTurn,
     placeGoStone,
     resignGoGame,
     scoreGoBoard,
+    stepBackGo,
+    stepForwardGo,
+    truncateGoFuture,
     undoGoMove,
     type GoAiEngineType,
     type GoBoardSize,
@@ -93,12 +98,18 @@
   let illegalToast = $state<string | null>(null);
   let sgfFileInput = $state<HTMLInputElement | null>(null);
   let dragActive = $state(false);
+  let replaying = $state(false);
+  let replaySpeedMs = $state(800);
+  let replayTimer: ReturnType<typeof setInterval> | null = null;
 
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let aiTimer: ReturnType<typeof setTimeout> | null = null;
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
   let stars = $derived(getStarPoints(game.size));
+  let totalMoves = $derived(getTotalGoMoves(game));
+  let currentStep = $derived(game.moveHistory.length);
+  let isReviewing = $derived((game.futureMoves?.length ?? 0) > 0);
   let localScore = $derived(scoreGoBoard(game.board, game.komi, lastEval?.ownershipBlack ?? null));
   let moveNumberMap = $derived.by(() => {
     const map = new Map<string, number>();
@@ -175,6 +186,131 @@
     }
     aiThinking = false;
     playoutProgress = null;
+  }
+
+  function stopReplay() {
+    if (replayTimer) {
+      clearInterval(replayTimer);
+      replayTimer = null;
+    }
+    replaying = false;
+  }
+
+  function clearStepOverlays() {
+    hintCandidates = [];
+    lastEval = null;
+  }
+
+  function handleStepBack(count = 1) {
+    if (currentStep === 0) return;
+    stopReplay();
+    cancelAi();
+    clearStepOverlays();
+    game = stepBackGo(game, count);
+    playSelectSound();
+    scheduleSave();
+  }
+
+  function handleStepForward(count = 1, fromReplay = false) {
+    if (!game.futureMoves || game.futureMoves.length === 0) {
+      if (fromReplay) stopReplay();
+      return;
+    }
+    if (!fromReplay) stopReplay();
+    cancelAi();
+    clearStepOverlays();
+    const next = stepForwardGo(game, count);
+    game = next;
+    const last = next.moveHistory[next.moveHistory.length - 1];
+    if (last && !last.isPass) {
+      if (last.captured > 0) playCaptureSound();
+      else playStoneSound();
+    } else {
+      playSelectSound();
+    }
+    if (!next.futureMoves || next.futureMoves.length === 0) {
+      if (fromReplay) stopReplay();
+    }
+    if (!fromReplay) scheduleSave();
+  }
+
+  function handleJumpStep(step: number) {
+    const clamped = Math.max(0, Math.min(totalMoves, Math.floor(step)));
+    if (clamped === currentStep) return;
+    stopReplay();
+    cancelAi();
+    clearStepOverlays();
+    game = jumpToGoStep(game, clamped);
+    playSelectSound();
+    scheduleSave();
+  }
+
+  function toggleReplay() {
+    if (replaying) {
+      stopReplay();
+      scheduleSave();
+      return;
+    }
+    if (totalMoves === 0) return;
+    cancelAi();
+    clearStepOverlays();
+
+    // If at the end, rewind to step 0 before starting playback
+    if (currentStep >= totalMoves) {
+      game = jumpToGoStep(game, 0);
+    }
+
+    replaying = true;
+    replayTimer = setInterval(() => {
+      if (!game.futureMoves || game.futureMoves.length === 0) {
+        stopReplay();
+        scheduleSave();
+        return;
+      }
+      handleStepForward(1, true);
+    }, replaySpeedMs);
+  }
+
+  function updateReplaySpeed(nextMs: number) {
+    replaySpeedMs = nextMs;
+    if (replaying) {
+      stopReplay();
+      toggleReplay();
+    }
+  }
+
+  function handleContinueFromHere() {
+    stopReplay();
+    cancelAi();
+    game = truncateGoFuture(game);
+    scheduleSave(true);
+    playSelectSound();
+    showToast(t("game.weiqi.continuedFromStep").replace("{step}", String(game.moveHistory.length)));
+    maybeTriggerAi();
+  }
+
+  function handleKeydown(e: KeyboardEvent) {
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT")) {
+      return;
+    }
+    if (totalMoves === 0) return;
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      handleStepBack(1);
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      handleStepForward(1);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      handleJumpStep(0);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      handleJumpStep(totalMoves);
+    } else if (e.key === " ") {
+      e.preventDefault();
+      toggleReplay();
+    }
   }
 
   async function refreshCacheStatus() {
@@ -321,6 +457,7 @@
 
   function maybeTriggerAi() {
     cancelAi();
+    if (replaying || isReviewing) return;
     if (game.mode !== "ai" || game.status !== "playing") return;
     if (game.turn === game.playerStone) return;
 
@@ -337,6 +474,7 @@
     difficulty: GoDifficulty = game.difficulty,
     playerStone: 1 | 2 = game.playerStone,
   ) {
+    stopReplay();
     cancelAi();
     hintCandidates = [];
     lastEval = null;
@@ -351,7 +489,10 @@
 
   function handlePointClick(r: number, c: number) {
     if (aiThinking || game.status !== "playing") return;
-    if (game.mode === "ai" && game.turn !== game.playerStone) return;
+    if (replaying) stopReplay();
+    // Allow branching directly from any historical step (even on opposite color in AI mode)
+    const branching = isReviewing;
+    if (!branching && game.mode === "ai" && game.turn !== game.playerStone) return;
     if (game.board[r][c] !== 0) return;
 
     if (game.koPoint && game.koPoint[0] === r && game.koPoint[1] === c) {
@@ -359,7 +500,12 @@
       return;
     }
 
-    const next = placeGoStone(game, r, c);
+    const baseState =
+      branching && game.mode === "ai" && game.turn !== game.playerStone
+        ? { ...game, playerStone: game.turn }
+        : game;
+
+    const next = placeGoStone(baseState, r, c);
     if (!next) {
       showToast(t("game.weiqi.illegalMove"));
       return;
@@ -376,9 +522,15 @@
 
   function handlePass() {
     if (aiThinking || game.status !== "playing") return;
-    if (game.mode === "ai" && game.turn !== game.playerStone) return;
+    if (replaying) stopReplay();
+    if (!isReviewing && game.mode === "ai" && game.turn !== game.playerStone) return;
 
-    const next = passGoTurn(game, lastEval?.ownershipBlack ?? null);
+    const baseState =
+      isReviewing && game.mode === "ai" && game.turn !== game.playerStone
+        ? { ...game, playerStone: game.turn }
+        : game;
+
+    const next = passGoTurn(baseState, lastEval?.ownershipBlack ?? null);
     game = next;
     hintCandidates = [];
     if (next.status === "finished") {
@@ -403,6 +555,7 @@
   }
 
   function handleUndo() {
+    stopReplay();
     cancelAi();
     hintCandidates = [];
     const steps =
@@ -559,6 +712,7 @@
         playerStone: game.playerStone,
       });
 
+      stopReplay();
       cancelAi();
       hintCandidates = [];
       lastEval = null;
@@ -640,6 +794,7 @@
   });
 
   onDestroy(() => {
+    stopReplay();
     cancelAi();
     cancelModelLoad();
     if (toastTimer) clearTimeout(toastTimer);
@@ -649,6 +804,8 @@
     }
   });
 </script>
+
+<svelte:window onkeydown={handleKeydown} />
 
 <div class="game-shell">
   <!-- Main Game Toolbar -->
@@ -1112,7 +1269,7 @@
         {/if}
 
         <!-- Hover Ghost Stone -->
-        {#if hoverCell && !aiThinking && game.status === "playing" && !(game.mode === "ai" && game.turn !== game.playerStone)}
+        {#if hoverCell && !aiThinking && !replaying && game.status === "playing" && (isReviewing || !(game.mode === "ai" && game.turn !== game.playerStone))}
           {@const [hr, hc] = hoverCell}
           {#if game.board[hr]?.[hc] === 0 && isLegalGoMove(game.board, hr, hc, game.turn, game.koPoint, game.boardHashes)}
             <circle
@@ -1229,6 +1386,134 @@
         {/each}
       </svg>
     </div>
+
+    <!-- Playback & Move Timeline Navigation Bar -->
+    {#if totalMoves > 0}
+      <div class="replay-bar">
+        <div class="replay-btns">
+          <button
+            type="button"
+            class="btn btn-sm replay-btn"
+            onclick={() => handleJumpStep(0)}
+            disabled={currentStep === 0 || aiThinking}
+            title={t("game.weiqi.jumpStart")}
+            aria-label={t("game.weiqi.jumpStart")}
+          >
+            ⏮
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm replay-btn"
+            onclick={() => handleStepBack(5)}
+            disabled={currentStep === 0 || aiThinking}
+            title={t("game.weiqi.back5")}
+            aria-label={t("game.weiqi.back5")}
+          >
+            ⏪
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm replay-btn"
+            onclick={() => handleStepBack(1)}
+            disabled={currentStep === 0 || aiThinking}
+            title={t("game.weiqi.stepBack")}
+            aria-label={t("game.weiqi.stepBack")}
+          >
+            ◀
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm replay-btn {replaying ? 'btn-primary' : ''}"
+            onclick={toggleReplay}
+            disabled={aiThinking}
+            title={replaying ? t("game.weiqi.pauseReplay") : t("game.weiqi.playReplay")}
+            aria-label={replaying ? t("game.weiqi.pauseReplay") : t("game.weiqi.playReplay")}
+          >
+            {replaying ? "⏸" : "▶"}
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm replay-btn"
+            onclick={() => handleStepForward(1)}
+            disabled={!isReviewing || aiThinking}
+            title={t("game.weiqi.stepForward")}
+            aria-label={t("game.weiqi.stepForward")}
+          >
+            ▸
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm replay-btn"
+            onclick={() => handleStepForward(5)}
+            disabled={!isReviewing || aiThinking}
+            title={t("game.weiqi.forward5")}
+            aria-label={t("game.weiqi.forward5")}
+          >
+            ⏩
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm replay-btn"
+            onclick={() => handleJumpStep(totalMoves)}
+            disabled={!isReviewing || aiThinking}
+            title={t("game.weiqi.jumpEnd")}
+            aria-label={t("game.weiqi.jumpEnd")}
+          >
+            ⏭
+          </button>
+        </div>
+
+        <input
+          type="range"
+          class="replay-slider"
+          min="0"
+          max={totalMoves}
+          value={currentStep}
+          disabled={aiThinking}
+          oninput={(e) => handleJumpStep(Number((e.currentTarget as HTMLInputElement).value))}
+          aria-label={t("game.weiqi.jumpStep")}
+        />
+
+        <div class="replay-right">
+          <label class="step-jump-label">
+            <input
+              type="number"
+              class="step-input"
+              min="0"
+              max={totalMoves}
+              value={currentStep}
+              disabled={aiThinking}
+              onchange={(e) => handleJumpStep(Number((e.currentTarget as HTMLInputElement).value))}
+              aria-label={t("game.weiqi.jumpStep")}
+            />
+            <span class="step-total">/ {totalMoves}</span>
+          </label>
+
+          <select
+            class="select select-sm speed-select"
+            value={replaySpeedMs}
+            onchange={(e) => updateReplaySpeed(Number((e.currentTarget as HTMLSelectElement).value))}
+            aria-label={t("game.weiqi.replaySpeed")}
+          >
+            <option value={350}>{t("game.weiqi.speedFast")}</option>
+            <option value={800}>{t("game.weiqi.speedNormal")}</option>
+            <option value={1500}>{t("game.weiqi.speedSlow")}</option>
+          </select>
+
+          {#if isReviewing}
+            <button
+              type="button"
+              class="btn btn-sm btn-primary"
+              onclick={handleContinueFromHere}
+              disabled={aiThinking}
+              title={t("game.weiqi.continueHereTip")}
+            >
+              {t("game.weiqi.continueHere")}
+            </button>
+          {/if}
+        </div>
+      </div>
+    {/if}
 
     <!-- Bottom Info & Move Footer -->
     <div class="board-footer">
@@ -1522,6 +1807,76 @@
     color: var(--text-muted);
   }
 
+  .replay-bar {
+    width: 100%;
+    max-width: min(100%, max(600px, calc(100dvh - 255px)));
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+  }
+
+  .replay-btns {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+
+  .replay-btn {
+    padding: 3px 7px;
+    min-width: 28px;
+    font-size: 12px;
+    line-height: 1.2;
+  }
+
+  .replay-slider {
+    flex: 1 1 120px;
+    min-width: 90px;
+    accent-color: var(--primary);
+    cursor: pointer;
+  }
+
+  .replay-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .step-jump-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .step-input {
+    width: 52px;
+    padding: 2px 5px;
+    font-size: 12px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .step-total {
+    white-space: nowrap;
+  }
+
+  .speed-select {
+    padding: 2px 6px;
+    font-size: 12px;
+  }
+
   .sgf-actions {
     display: flex;
     align-items: center;
@@ -1574,6 +1929,8 @@
   :global(.game-fullscreen-stage:fullscreen) .eval-bar-wrap,
   :global(.game-fullscreen-stage.is-fullscreen) .board-footer,
   :global(.game-fullscreen-stage:fullscreen) .board-footer,
+  :global(.game-fullscreen-stage.is-fullscreen) .replay-bar,
+  :global(.game-fullscreen-stage:fullscreen) .replay-bar,
   :global(.game-fullscreen-stage.is-fullscreen) .final-score-banner,
   :global(.game-fullscreen-stage:fullscreen) .final-score-banner,
   :global(.game-fullscreen-stage.is-fullscreen) .sgf-meta-bar,

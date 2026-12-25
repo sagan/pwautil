@@ -35,11 +35,26 @@ export interface ShogiSnapshot {
   positionCounts: Record<string, number>;
 }
 
+export interface ShogiGameMeta {
+  sente?: string;
+  gote?: string;
+  event?: string;
+  site?: string;
+  date?: string;
+  handicap?: string;
+  result?: string;
+}
+
 export interface ShogiState extends ShogiSnapshot {
   mode: ShogiMode;
   difficulty: ShogiDifficulty;
   playerSide: ShogiSide;
   history: ShogiSnapshot[];
+  initialSnapshot?: ShogiSnapshot;
+  moveHistory?: ShogiMove[];
+  futureMoves?: ShogiMove[];
+  futureMoveLog?: string[];
+  meta?: ShogiGameMeta;
 }
 
 const UNPROMOTED_LABELS: Record<ShogiBaseType, string> = {
@@ -104,7 +119,7 @@ export function createInitialShogiBoard(): (ShogiPiece | null)[][] {
   return b;
 }
 
-function positionKey(
+export function positionKey(
   board: (ShogiPiece | null)[][],
   hands: Record<ShogiSide, ShogiHand>,
   turn: ShogiSide,
@@ -149,11 +164,7 @@ export function cloneShogiSnapshot(s: ShogiSnapshot): ShogiSnapshot {
   };
 }
 
-export function createNewShogi(
-  mode: ShogiMode = "ai",
-  difficulty: ShogiDifficulty = "medium",
-  playerSide: ShogiSide = "s",
-): ShogiState {
+export function createInitialShogiSnapshot(): ShogiSnapshot {
   const board = createInitialShogiBoard();
   const hands: Record<ShogiSide, ShogiHand> = {
     s: createEmptyHand(),
@@ -170,10 +181,81 @@ export function createNewShogi(
     winner: null,
     inCheck: false,
     positionCounts: { [key]: 1 },
+  };
+}
+
+export function evaluateShogiSnapshotStatus(snap: ShogiSnapshot): ShogiSnapshot {
+  const inCheck = isKingInCheck(snap.board, snap.turn);
+  const legal = getLegalShogiMoves(snap.board, snap.hands, snap.turn);
+  const key = positionKey(snap.board, snap.hands, snap.turn);
+  const posCounts =
+    snap.positionCounts && Object.keys(snap.positionCounts).length > 0
+      ? { ...snap.positionCounts }
+      : { [key]: 1 };
+
+  let status: ShogiSnapshot["status"] = "playing";
+  let winner: ShogiSide | null = null;
+  if (legal.length === 0) {
+    status = "win";
+    winner = oppSide(snap.turn);
+  } else if ((posCounts[key] ?? 0) >= 4 || snap.moveLog.length >= 300) {
+    status = "draw";
+  }
+
+  return {
+    ...snap,
+    inCheck,
+    status,
+    winner,
+    positionCounts: posCounts,
+  };
+}
+
+export function createShogiFromSnapshot(
+  snapshot: ShogiSnapshot,
+  mode: ShogiMode = "ai",
+  difficulty: ShogiDifficulty = "medium",
+  playerSide: ShogiSide = "s",
+  meta?: ShogiGameMeta,
+): ShogiState {
+  const key = positionKey(snapshot.board, snapshot.hands, snapshot.turn);
+  const evaluated = evaluateShogiSnapshotStatus({
+    ...cloneShogiSnapshot(snapshot),
+    lastMove: null,
+    moveLog: [],
+    positionCounts: { [key]: 1 },
+  });
+  return {
+    ...cloneShogiSnapshot(evaluated),
     mode,
     difficulty,
     playerSide,
     history: [],
+    initialSnapshot: cloneShogiSnapshot(evaluated),
+    moveHistory: [],
+    futureMoves: undefined,
+    futureMoveLog: undefined,
+    meta,
+  };
+}
+
+export function createNewShogi(
+  mode: ShogiMode = "ai",
+  difficulty: ShogiDifficulty = "medium",
+  playerSide: ShogiSide = "s",
+): ShogiState {
+  const init = createInitialShogiSnapshot();
+  return {
+    ...cloneShogiSnapshot(init),
+    mode,
+    difficulty,
+    playerSide,
+    history: [],
+    initialSnapshot: init,
+    moveHistory: [],
+    futureMoves: undefined,
+    futureMoveLog: undefined,
+    meta: undefined,
   };
 }
 
@@ -674,7 +756,7 @@ export function getLegalShogiMoves(
   return legal;
 }
 
-function formatShogiMove(board: (ShogiPiece | null)[][], side: ShogiSide, move: ShogiMove): string {
+export function formatShogiMove(board: (ShogiPiece | null)[][], side: ShogiSide, move: ShogiMove): string {
   const prefix = side === "s" ? "▲" : "△";
   const file = 9 - move.to[1];
   const rank = RANK_KANJI[move.to[0]];
@@ -694,8 +776,28 @@ export function makeShogiMove(state: ShogiState, move: ShogiMove): ShogiState {
   const history = [...state.history, cloneShogiSnapshot(state)];
   if (history.length > 120) history.shift();
 
-  const notation = formatShogiMove(state.board, state.turn, move);
-  const { board: nextBoard, hands: nextHands } = applyRawMove(state.board, state.hands, state.turn, move);
+  const initialSnapshot =
+    state.initialSnapshot ??
+    (state.moveLog.length === 0 ? cloneShogiSnapshot(state) : undefined);
+
+  const normalizedMove: ShogiMove = {
+    from: move.from ? ([move.from[0], move.from[1]] as [number, number]) : null,
+    to: [move.to[0], move.to[1]],
+    dropType: move.dropType,
+    promote: move.promote,
+    captured: move.captured,
+    capturedPromoted: move.capturedPromoted,
+  };
+
+  const moveHistory =
+    state.moveHistory !== undefined
+      ? [...state.moveHistory, normalizedMove]
+      : state.moveLog.length === 0
+        ? [normalizedMove]
+        : undefined;
+
+  const notation = formatShogiMove(state.board, state.turn, normalizedMove);
+  const { board: nextBoard, hands: nextHands } = applyRawMove(state.board, state.hands, state.turn, normalizedMove);
   const nextTurn = oppSide(state.turn);
   const inCheck = isKingInCheck(nextBoard, nextTurn);
   const nextMoves = getLegalShogiMoves(nextBoard, nextHands, nextTurn);
@@ -719,9 +821,9 @@ export function makeShogiMove(state: ShogiState, move: ShogiMove): ShogiState {
     hands: nextHands,
     turn: nextTurn,
     lastMove: {
-      from: move.from ? ([...move.from] as [number, number]) : null,
-      to: [...move.to] as [number, number],
-      dropType: move.dropType,
+      from: normalizedMove.from ? ([...normalizedMove.from] as [number, number]) : null,
+      to: [...normalizedMove.to] as [number, number],
+      dropType: normalizedMove.dropType,
     },
     moveLog: [...state.moveLog, notation],
     status,
@@ -729,6 +831,10 @@ export function makeShogiMove(state: ShogiState, move: ShogiMove): ShogiState {
     inCheck,
     positionCounts: posCounts,
     history,
+    initialSnapshot,
+    moveHistory,
+    futureMoves: undefined,
+    futureMoveLog: undefined,
   };
 }
 
@@ -737,10 +843,152 @@ export function undoShogiMove(state: ShogiState, steps = 1): ShogiState {
   const count = Math.min(steps, state.history.length);
   const history = state.history.slice(0, state.history.length - count);
   const prev = state.history[state.history.length - count];
+  const moveHistory = state.moveHistory
+    ? state.moveHistory.slice(0, Math.max(0, state.moveHistory.length - count))
+    : undefined;
   return {
     ...state,
     ...cloneShogiSnapshot(prev),
     history,
+    moveHistory,
+    futureMoves: undefined,
+    futureMoveLog: undefined,
+  };
+}
+
+export function getCurrentShogiStep(state: ShogiState): number {
+  return state.moveHistory ? state.moveHistory.length : state.moveLog.length;
+}
+
+export function getTotalShogiMoves(state: ShogiState): number {
+  return getCurrentShogiStep(state) + (state.futureMoves?.length ?? 0);
+}
+
+/**
+ * Step backward by `count` plies without discarding future moves (enables replay/review).
+ */
+export function stepBackShogi(state: ShogiState, count = 1): ShogiState {
+  const curStep = getCurrentShogiStep(state);
+  if (curStep === 0 || count <= 0) return state;
+  const steps = Math.min(count, curStep);
+
+  if (
+    steps <= state.history.length &&
+    state.moveHistory &&
+    state.moveHistory.length === curStep
+  ) {
+    const targetIdx = state.history.length - steps;
+    const prev = state.history[targetIdx];
+    const poppedMoves = state.moveHistory.slice(curStep - steps);
+    const poppedLogs = state.moveLog.slice(state.moveLog.length - steps);
+    const futureMoves = [...poppedMoves, ...(state.futureMoves ?? [])];
+    const futureMoveLog = [...poppedLogs, ...(state.futureMoveLog ?? [])];
+    return {
+      ...state,
+      ...cloneShogiSnapshot(prev),
+      history: state.history.slice(0, targetIdx),
+      moveHistory: state.moveHistory.slice(0, curStep - steps),
+      futureMoves: futureMoves.length > 0 ? futureMoves : undefined,
+      futureMoveLog: futureMoveLog.length > 0 ? futureMoveLog : undefined,
+    };
+  }
+
+  return jumpToShogiStep(state, curStep - steps);
+}
+
+/**
+ * Step forward by `count` plies along `futureMoves`.
+ */
+export function stepForwardShogi(state: ShogiState, count = 1): ShogiState {
+  const future = state.futureMoves;
+  if (!future || future.length === 0 || count <= 0) return state;
+  const steps = Math.min(count, future.length);
+  const futureLogs = state.futureMoveLog;
+
+  let cur: ShogiState = state;
+  for (let i = 0; i < steps; i++) {
+    cur = makeShogiMove(cur, future[i]);
+  }
+
+  const remainingMoves = future.slice(steps);
+  const remainingLogs = futureLogs ? futureLogs.slice(steps) : undefined;
+  return {
+    ...cur,
+    futureMoves: remainingMoves.length > 0 ? remainingMoves : undefined,
+    futureMoveLog: remainingLogs && remainingLogs.length > 0 ? remainingLogs : undefined,
+  };
+}
+
+/**
+ * Jump cleanly to any ply index (0 .. totalMoves) while preserving the full timeline.
+ */
+export function jumpToShogiStep(state: ShogiState, targetStep: number): ShogiState {
+  const curStep = getCurrentShogiStep(state);
+  const total = getTotalShogiMoves(state);
+  const clamped = Math.max(0, Math.min(total, Math.floor(targetStep)));
+  if (clamped === curStep) return state;
+
+  if (
+    clamped < curStep &&
+    curStep - clamped <= state.history.length &&
+    state.moveHistory &&
+    state.moveHistory.length === curStep
+  ) {
+    return stepBackShogi(state, curStep - clamped);
+  }
+
+  if (clamped > curStep && state.futureMoves && clamped - curStep <= state.futureMoves.length) {
+    return stepForwardShogi(state, clamped - curStep);
+  }
+
+  const allMoves = [...(state.moveHistory ?? []), ...(state.futureMoves ?? [])];
+  if (allMoves.length === 0) return state;
+
+  const baseSnap = state.initialSnapshot ?? createInitialShogiSnapshot();
+  let cur = createShogiFromSnapshot(
+    baseSnap,
+    state.mode,
+    state.difficulty,
+    state.playerSide,
+    state.meta,
+  );
+
+  for (let i = 0; i < clamped && i < allMoves.length; i++) {
+    cur = makeShogiMove(cur, allMoves[i]);
+  }
+
+  const remainingMoves = allMoves.slice(clamped);
+  let remainingLogs: string[] | undefined;
+  if (remainingMoves.length > 0) {
+    const allLogs = [...state.moveLog, ...(state.futureMoveLog ?? [])];
+    if (allLogs.length === allMoves.length) {
+      remainingLogs = allLogs.slice(clamped);
+    } else {
+      let temp = cur;
+      remainingLogs = [];
+      for (const m of remainingMoves) {
+        temp = makeShogiMove(temp, m);
+        remainingLogs.push(temp.moveLog[temp.moveLog.length - 1]);
+      }
+    }
+  }
+
+  return {
+    ...cur,
+    futureMoves: remainingMoves.length > 0 ? remainingMoves : undefined,
+    futureMoveLog: remainingLogs && remainingLogs.length > 0 ? remainingLogs : undefined,
+  };
+}
+
+/**
+ * Discard future moves and continue playing from the current position.
+ */
+export function truncateShogiFuture(state: ShogiState): ShogiState {
+  if (!state.futureMoves || state.futureMoves.length === 0) return state;
+  return {
+    ...state,
+    futureMoves: undefined,
+    futureMoveLog: undefined,
   };
 }
 

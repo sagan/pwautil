@@ -38,11 +38,27 @@ export interface ChessSnapshot {
   inCheck: boolean;
 }
 
+export interface ChessGameMeta {
+  event?: string;
+  site?: string;
+  date?: string;
+  round?: string;
+  white?: string;
+  black?: string;
+  result?: string;
+  opening?: string;
+}
+
 export interface ChessState extends ChessSnapshot {
   mode: ChessMode;
   difficulty: ChessDifficulty;
   playerColor: ChessColor;
   history: ChessSnapshot[];
+  initialSnapshot?: ChessSnapshot;
+  moveHistory?: ChessMove[];
+  futureMoves?: ChessMove[];
+  futureMoveLog?: string[];
+  meta?: ChessGameMeta;
 }
 
 const PIECE_UNICODE: Record<ChessColor, Record<ChessPieceType, string>> = {
@@ -84,11 +100,7 @@ export function cloneChessSnapshot(s: ChessSnapshot): ChessSnapshot {
   };
 }
 
-export function createNewChess(
-  mode: ChessMode = "ai",
-  difficulty: ChessDifficulty = "medium",
-  playerColor: ChessColor = "w",
-): ChessState {
+export function createInitialSnapshot(): ChessSnapshot {
   return {
     board: createInitialBoard(),
     turn: "w",
@@ -101,10 +113,75 @@ export function createNewChess(
     status: "playing",
     winner: null,
     inCheck: false,
+  };
+}
+
+export function createNewChess(
+  mode: ChessMode = "ai",
+  difficulty: ChessDifficulty = "medium",
+  playerColor: ChessColor = "w",
+): ChessState {
+  const init = createInitialSnapshot();
+  return {
+    ...cloneChessSnapshot(init),
     mode,
     difficulty,
     playerColor,
     history: [],
+    initialSnapshot: init,
+    moveHistory: [],
+    futureMoves: undefined,
+    futureMoveLog: undefined,
+    meta: undefined,
+  };
+}
+
+export function evaluateSnapshotStatus(snap: ChessSnapshot): ChessSnapshot {
+  const inCheck = isKingInCheck(snap.board, snap.turn);
+  const legal = getLegalMoves(snap, snap.turn);
+  let status: ChessSnapshot["status"] = "playing";
+  let winner: ChessColor | null = null;
+  if (legal.length === 0) {
+    if (inCheck) {
+      status = "checkmate";
+      winner = opp(snap.turn);
+    } else {
+      status = "stalemate";
+    }
+  } else if (snap.halfmoveClock >= 100 || isInsufficientMaterial(snap.board)) {
+    status = "draw";
+  }
+  return {
+    ...snap,
+    inCheck,
+    status,
+    winner,
+  };
+}
+
+export function createChessFromSnapshot(
+  snapshot: ChessSnapshot,
+  mode: ChessMode = "ai",
+  difficulty: ChessDifficulty = "medium",
+  playerColor: ChessColor = "w",
+  meta?: ChessGameMeta,
+): ChessState {
+  const evaluated = evaluateSnapshotStatus({
+    ...cloneChessSnapshot(snapshot),
+    lastMove: null,
+    moveLog: [],
+  });
+  return {
+    ...cloneChessSnapshot(evaluated),
+    mode,
+    difficulty,
+    playerColor,
+    history: [],
+    initialSnapshot: cloneChessSnapshot(evaluated),
+    moveHistory: [],
+    futureMoves: undefined,
+    futureMoveLog: undefined,
+    meta,
   };
 }
 
@@ -411,18 +488,46 @@ export function getLegalMoves(snap: ChessSnapshot, color: ChessColor = snap.turn
   return legal;
 }
 
-function formatMoveNotation(snap: ChessSnapshot, move: ChessMove, nextInCheck: boolean, isMate: boolean): string {
+export function formatMoveNotation(
+  snap: ChessSnapshot,
+  move: ChessMove,
+  nextInCheck: boolean,
+  isMate: boolean,
+): string {
   const files = "abcdefgh";
   const piece = snap.board[move.from[0]][move.from[1]]!;
   const toSq = `${files[move.to[1]]}${8 - move.to[0]}`;
   let base = "";
   if (move.isCastle === "K") base = "O-O";
   else if (move.isCastle === "Q") base = "O-O-O";
-  else {
-    const pLetter = piece.type === "p" ? (move.captured ? files[move.from[1]] : "") : piece.type.toUpperCase();
+  else if (piece.type === "p") {
+    const pLetter = move.captured ? files[move.from[1]] : "";
     const cap = move.captured ? "x" : "";
     const promo = move.promotion ? `=${move.promotion.toUpperCase()}` : "";
     base = `${pLetter}${cap}${toSq}${promo}`;
+  } else {
+    const pLetter = piece.type.toUpperCase();
+    const ambiguous = getLegalMoves(snap, piece.color).filter(
+      (m) =>
+        m.to[0] === move.to[0] &&
+        m.to[1] === move.to[1] &&
+        (m.from[0] !== move.from[0] || m.from[1] !== move.from[1]) &&
+        snap.board[m.from[0]][m.from[1]]?.type === piece.type,
+    );
+    let disambig = "";
+    if (ambiguous.length > 0) {
+      const sameFile = ambiguous.some((m) => m.from[1] === move.from[1]);
+      const sameRank = ambiguous.some((m) => m.from[0] === move.from[0]);
+      if (!sameFile) {
+        disambig = files[move.from[1]];
+      } else if (!sameRank) {
+        disambig = String(8 - move.from[0]);
+      } else {
+        disambig = `${files[move.from[1]]}${8 - move.from[0]}`;
+      }
+    }
+    const cap = move.captured ? "x" : "";
+    base = `${pLetter}${disambig}${cap}${toSq}`;
   }
   if (isMate) return base + "#";
   if (nextInCheck) return base + "+";
@@ -443,8 +548,11 @@ function isInsufficientMaterial(board: (ChessPiece | null)[][]): boolean {
 }
 
 export function makeChessMove(state: ChessState, move: ChessMove): ChessState {
+  const initialSnapshot =
+    state.initialSnapshot ??
+    (state.history.length > 0 ? cloneChessSnapshot(state.history[0]) : cloneChessSnapshot(state));
   const history = [...state.history, cloneChessSnapshot(state)];
-  if (history.length > 120) history.shift();
+  if (history.length > 500) history.shift();
 
   const next = applyMoveOnSnapshot(state, move);
   const inCheck = isKingInCheck(next.board, next.turn);
@@ -465,6 +573,7 @@ export function makeChessMove(state: ChessState, move: ChessMove): ChessState {
 
   const notation = formatMoveNotation(state, move, inCheck, status === "checkmate");
   const moveLog = [...state.moveLog, notation];
+  const moveHistory = [...(state.moveHistory ?? []), { ...move, from: [...move.from] as [number, number], to: [...move.to] as [number, number] }];
 
   return {
     ...state,
@@ -474,6 +583,10 @@ export function makeChessMove(state: ChessState, move: ChessMove): ChessState {
     winner,
     moveLog,
     history,
+    initialSnapshot,
+    moveHistory,
+    futureMoves: undefined,
+    futureMoveLog: undefined,
   };
 }
 
@@ -482,10 +595,153 @@ export function undoChessMove(state: ChessState, steps = 1): ChessState {
   const count = Math.min(steps, state.history.length);
   const history = state.history.slice(0, state.history.length - count);
   const prev = state.history[state.history.length - count];
+  const moveHistory = state.moveHistory
+    ? state.moveHistory.slice(0, Math.max(0, state.moveHistory.length - count))
+    : undefined;
   return {
     ...state,
     ...cloneChessSnapshot(prev),
     history,
+    moveHistory,
+    futureMoves: undefined,
+    futureMoveLog: undefined,
+  };
+}
+
+export function getCurrentChessStep(state: ChessState): number {
+  return state.moveHistory ? state.moveHistory.length : state.moveLog.length;
+}
+
+export function getTotalChessMoves(state: ChessState): number {
+  return getCurrentChessStep(state) + (state.futureMoves?.length ?? 0);
+}
+
+/**
+ * Step backward by `count` plies without discarding future moves (enables replay/review).
+ */
+export function stepBackChess(state: ChessState, count = 1): ChessState {
+  const curStep = getCurrentChessStep(state);
+  if (curStep === 0 || count <= 0) return state;
+  const steps = Math.min(count, curStep);
+
+  if (
+    steps <= state.history.length &&
+    state.moveHistory &&
+    state.moveHistory.length === curStep
+  ) {
+    const targetIdx = state.history.length - steps;
+    const prev = state.history[targetIdx];
+    const poppedMoves = state.moveHistory.slice(curStep - steps);
+    const poppedLogs = state.moveLog.slice(state.moveLog.length - steps);
+    const futureMoves = [...poppedMoves, ...(state.futureMoves ?? [])];
+    const futureMoveLog = [...poppedLogs, ...(state.futureMoveLog ?? [])];
+    return {
+      ...state,
+      ...cloneChessSnapshot(prev),
+      history: state.history.slice(0, targetIdx),
+      moveHistory: state.moveHistory.slice(0, curStep - steps),
+      futureMoves: futureMoves.length > 0 ? futureMoves : undefined,
+      futureMoveLog: futureMoveLog.length > 0 ? futureMoveLog : undefined,
+    };
+  }
+
+  return jumpToChessStep(state, curStep - steps);
+}
+
+/**
+ * Step forward by `count` plies along `futureMoves`.
+ */
+export function stepForwardChess(state: ChessState, count = 1): ChessState {
+  const future = state.futureMoves;
+  if (!future || future.length === 0 || count <= 0) return state;
+  const steps = Math.min(count, future.length);
+  const futureLogs = state.futureMoveLog;
+
+  let cur: ChessState = state;
+  for (let i = 0; i < steps; i++) {
+    cur = makeChessMove(cur, future[i]);
+  }
+
+  const remainingMoves = future.slice(steps);
+  const remainingLogs = futureLogs ? futureLogs.slice(steps) : undefined;
+  return {
+    ...cur,
+    futureMoves: remainingMoves.length > 0 ? remainingMoves : undefined,
+    futureMoveLog: remainingLogs && remainingLogs.length > 0 ? remainingLogs : undefined,
+  };
+}
+
+/**
+ * Jump cleanly to any ply index (0 .. totalMoves) while preserving the full timeline.
+ */
+export function jumpToChessStep(state: ChessState, targetStep: number): ChessState {
+  const curStep = getCurrentChessStep(state);
+  const total = getTotalChessMoves(state);
+  const clamped = Math.max(0, Math.min(total, Math.floor(targetStep)));
+  if (clamped === curStep) return state;
+
+  if (
+    clamped < curStep &&
+    curStep - clamped <= state.history.length &&
+    state.moveHistory &&
+    state.moveHistory.length === curStep
+  ) {
+    return stepBackChess(state, curStep - clamped);
+  }
+
+  if (clamped > curStep && state.futureMoves && clamped - curStep <= state.futureMoves.length) {
+    return stepForwardChess(state, clamped - curStep);
+  }
+
+  const allMoves = [...(state.moveHistory ?? []), ...(state.futureMoves ?? [])];
+  if (allMoves.length === 0) return state;
+
+  const baseSnap = state.initialSnapshot ?? createInitialSnapshot();
+  let cur = createChessFromSnapshot(
+    baseSnap,
+    state.mode,
+    state.difficulty,
+    state.playerColor,
+    state.meta,
+  );
+
+  for (let i = 0; i < clamped && i < allMoves.length; i++) {
+    cur = makeChessMove(cur, allMoves[i]);
+  }
+
+  // Compute remaining SAN notations if not already known
+  const remainingMoves = allMoves.slice(clamped);
+  let remainingLogs: string[] | undefined;
+  if (remainingMoves.length > 0) {
+    const allLogs = [...state.moveLog, ...(state.futureMoveLog ?? [])];
+    if (allLogs.length === allMoves.length) {
+      remainingLogs = allLogs.slice(clamped);
+    } else {
+      let temp = cur;
+      remainingLogs = [];
+      for (const m of remainingMoves) {
+        temp = makeChessMove(temp, m);
+        remainingLogs.push(temp.moveLog[temp.moveLog.length - 1]);
+      }
+    }
+  }
+
+  return {
+    ...cur,
+    futureMoves: remainingMoves.length > 0 ? remainingMoves : undefined,
+    futureMoveLog: remainingLogs && remainingLogs.length > 0 ? remainingLogs : undefined,
+  };
+}
+
+/**
+ * Discard future moves and continue playing from the current position.
+ */
+export function truncateChessFuture(state: ChessState): ChessState {
+  if (!state.futureMoves || state.futureMoves.length === 0) return state;
+  return {
+    ...state,
+    futureMoves: undefined,
+    futureMoveLog: undefined,
   };
 }
 
