@@ -5,10 +5,16 @@
   import { router } from "../../lib/router/router.svelte";
   import { historyStore } from "../../lib/storage/history.svelte";
   import { formatByteSize } from "../../lib/storage/documents";
-  import { formatRelativeTime } from "../../lib/utils/clipboard";
+  import { copyToClipboard, formatRelativeTime } from "../../lib/utils/clipboard";
+  import ColorPickerOverlay from "./ColorPickerOverlay.svelte";
   import ImageStage from "./ImageStage.svelte";
   import LazyThumb from "./LazyThumb.svelte";
   import MetadataDrawer from "./MetadataDrawer.svelte";
+  import {
+    ImagePixelSampler,
+    type PickedColor,
+    type SampleResult,
+  } from "./color-picker";
   import {
     ImageSourceManager,
     buildItemsFromFileHandles,
@@ -90,8 +96,19 @@
   let currentMetadata = $state<ParsedImageMetadata | null>(null);
   const metadataCache = new Map<string, ParsedImageMetadata>();
 
+  // Color picker (eyedropper) state
+  const pixelSampler = new ImagePixelSampler();
+  let colorPickerActive = $state(false);
+  let hoverSample = $state<SampleResult | null>(null);
+  let pickerPointerPos = $state<{ x: number; y: number } | null>(null);
+  let pickedColor = $state<PickedColor | null>(null);
+  let pickedHistory = $state<PickedColor[]>([]);
+  let autoCopiedHex = $state("");
+  let autoCopiedTimer: ReturnType<typeof setTimeout> | null = null;
+
   // Element refs
   let rootEl = $state<HTMLElement | null>(null);
+  let mainAreaEl = $state<HTMLElement | null>(null);
   let stageRef = $state<ImageStage | null>(null);
   let collectionScrollEl = $state<HTMLElement | null>(null);
   let fileInputEl = $state<HTMLInputElement | null>(null);
@@ -285,6 +302,8 @@
   function clearActiveViewer() {
     sourceManager.resetCaches();
     metadataCache.clear();
+    pixelSampler.clear();
+    closeColorPicker();
     rawItems = [];
     currentIndex = 0;
     searchQuery = "";
@@ -818,9 +837,105 @@
   }
 
   function handleCollectionClick(e: MouseEvent) {
-    if (!isFullscreen) return;
+    if (!isFullscreen || colorPickerActive) return;
     if ((e.target as HTMLElement)?.closest("button, input, select")) return;
     fullscreenControlsVisible = !fullscreenControlsVisible;
+  }
+
+  /* ===========================
+   * Color Picker (Eyedropper)
+   * =========================== */
+
+  function toggleColorPicker() {
+    colorPickerActive = !colorPickerActive;
+    if (!colorPickerActive) {
+      hoverSample = null;
+      pickerPointerPos = null;
+    }
+  }
+
+  function closeColorPicker() {
+    colorPickerActive = false;
+    hoverSample = null;
+    pickerPointerPos = null;
+    pickedColor = null;
+    autoCopiedHex = "";
+    if (autoCopiedTimer) {
+      clearTimeout(autoCopiedTimer);
+      autoCopiedTimer = null;
+    }
+  }
+
+  function getStageTransform() {
+    if ((viewMode === "slideshow" || viewMode === "manga") && stageRef) {
+      return stageRef.getTransformState();
+    }
+    return null;
+  }
+
+  const PICKER_IGNORE_SELECTOR =
+    ".cp-panel, .stage-controls, .filmstrip, .manga-scrubber, .nav-arrow, .iv-statusbar, .card-info-btn, button, input, select";
+
+  function handleMainPointerMove(e: PointerEvent) {
+    if (!colorPickerActive || !mainAreaEl) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest(PICKER_IGNORE_SELECTOR)) {
+      hoverSample = null;
+      pickerPointerPos = null;
+      return;
+    }
+
+    const sample = pixelSampler.sampleAtClientPoint(
+      mainAreaEl,
+      e.clientX,
+      e.clientY,
+      getStageTransform(),
+    );
+    hoverSample = sample;
+    pickerPointerPos = sample ? { x: e.clientX, y: e.clientY } : null;
+  }
+
+  function handleMainPointerLeave() {
+    hoverSample = null;
+    pickerPointerPos = null;
+  }
+
+  async function handleMainPointerDown(e: PointerEvent) {
+    if (!colorPickerActive || !mainAreaEl || e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest(PICKER_IGNORE_SELECTOR)) return;
+
+    const sample = pixelSampler.sampleAtClientPoint(
+      mainAreaEl,
+      e.clientX,
+      e.clientY,
+      getStageTransform(),
+    );
+    if (!sample) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+
+    const color = sample.color;
+    pickedColor = color;
+    hoverSample = sample;
+    pickerPointerPos = { x: e.clientX, y: e.clientY };
+
+    // Prepend to history (max 16 items, avoiding immediate duplicate)
+    if (pickedHistory[0]?.hexAlpha !== color.hexAlpha || pickedHistory[0]?.x !== color.x || pickedHistory[0]?.y !== color.y) {
+      pickedHistory = [color, ...pickedHistory].slice(0, 16);
+    }
+
+    const copyValue = color.a < 255 ? color.hexAlpha : color.hex;
+    const ok = await copyToClipboard(copyValue);
+    if (ok) {
+      autoCopiedHex = color.hex;
+      if (autoCopiedTimer) clearTimeout(autoCopiedTimer);
+      autoCopiedTimer = setTimeout(() => {
+        autoCopiedHex = "";
+        autoCopiedTimer = null;
+      }, 1800);
+    }
   }
 
   function handleCollectionScroll() {
@@ -932,6 +1047,10 @@
       e.preventDefault();
       metadataOpen = !metadataOpen;
       if (metadataOpen && isFullscreen) fullscreenControlsVisible = true;
+    } else if (e.key === "c" || e.key === "C") {
+      e.preventDefault();
+      toggleColorPicker();
+      if (colorPickerActive && isFullscreen) fullscreenControlsVisible = true;
     } else if (e.key === "f" || e.key === "F") {
       e.preventDefault();
       void toggleFullscreen();
@@ -946,6 +1065,13 @@
     } else if (e.key === "4") {
       viewMode = "manga";
     } else if (e.key === "Escape") {
+      if (colorPickerActive) {
+        e.preventDefault();
+        colorPickerActive = false;
+        hoverSample = null;
+        pickerPointerPos = null;
+        return;
+      }
       if (returnModeAfterStage && isStage) {
         handleBackToCollection();
       }
@@ -972,12 +1098,14 @@
 
   onDestroy(() => {
     if (scrollTrackTimer) clearTimeout(scrollTrackTimer);
+    if (autoCopiedTimer) clearTimeout(autoCopiedTimer);
     if (persistTimer) {
       clearTimeout(persistTimer);
       persistTimer = null;
       void persistCurrentSessionNow();
     }
     document.removeEventListener("fullscreenchange", handleFullscreenChange);
+    pixelSampler.clear();
     sourceManager.dispose();
   });
 
@@ -1175,6 +1303,16 @@
         <button
           type="button"
           class="btn btn-sm"
+          class:btn-primary={colorPickerActive}
+          title="{t('iv.colorPicker.toggle')} (C)"
+          onclick={toggleColorPicker}
+        >
+          <Icon name="pipette" size={14} />
+          <span class="hide-md">{t("iv.colorPicker")}</span>
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm"
           class:btn-primary={metadataOpen}
           title="{t('iv.meta.toggle')} (I)"
           onclick={() => (metadataOpen = !metadataOpen)}
@@ -1360,7 +1498,15 @@
       </div>
     {:else}
       <!-- Active Content Area -->
-      <div class="iv-main">
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div
+        class="iv-main"
+        class:picking-color={colorPickerActive}
+        bind:this={mainAreaEl}
+        onpointermove={handleMainPointerMove}
+        onpointerleave={handleMainPointerLeave}
+        onpointerdown={handleMainPointerDown}
+      >
         {#if viewMode === "grid"}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -1385,10 +1531,10 @@
                     role="button"
                     tabindex="0"
                     onclick={() => {
-                      if (!isFullscreen) openItemFromCollection(idx);
+                      if (!isFullscreen && !colorPickerActive) openItemFromCollection(idx);
                     }}
                     ondblclick={() => {
-                      if (isFullscreen) openItemFromCollection(idx);
+                      if (isFullscreen && !colorPickerActive) openItemFromCollection(idx);
                     }}
                     onkeydown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
@@ -1452,10 +1598,10 @@
                     role="button"
                     tabindex="0"
                     onclick={() => {
-                      if (!isFullscreen) openItemFromCollection(idx);
+                      if (!isFullscreen && !colorPickerActive) openItemFromCollection(idx);
                     }}
                     ondblclick={() => {
-                      if (isFullscreen) openItemFromCollection(idx);
+                      if (isFullscreen && !colorPickerActive) openItemFromCollection(idx);
                     }}
                     onkeydown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
@@ -1516,6 +1662,7 @@
             onDownloadCurrent={handleDownloadCurrent}
             onToggleMetadata={() => (metadataOpen = !metadataOpen)}
             {metadataOpen}
+            {colorPickerActive}
             onBackToGrid={returnModeAfterStage ? handleBackToCollection : undefined}
             {isFullscreen}
             {fullscreenControlsVisible}
@@ -1540,6 +1687,19 @@
             <span class="status-hint hide-md">{t("iv.shortcutsHint")}</span>
           </div>
         {/if}
+
+        <ColorPickerOverlay
+          active={colorPickerActive}
+          {hoverSample}
+          pointerPos={pickerPointerPos}
+          {pickedColor}
+          history={pickedHistory}
+          {autoCopiedHex}
+          onSelectHistory={(c) => (pickedColor = c)}
+          onClearHistory={() => (pickedHistory = [])}
+          onToggleActive={toggleColorPicker}
+          onClose={closeColorPicker}
+        />
       </div>
 
       {#if metadataOpen && (!isFullscreen || fullscreenControlsVisible)}
@@ -1854,6 +2014,13 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    position: relative;
+  }
+
+  .iv-main.picking-color,
+  .iv-main.picking-color :global(.grid-card),
+  .iv-main.picking-color :global(.wf-card) {
+    cursor: crosshair;
   }
 
   /* Empty / Welcome State */

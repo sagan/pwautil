@@ -30,6 +30,7 @@
     onDownloadCurrent: () => void;
     onToggleMetadata: () => void;
     metadataOpen: boolean;
+    colorPickerActive?: boolean;
     onBackToGrid?: () => void;
     isFullscreen?: boolean;
     fullscreenControlsVisible?: boolean;
@@ -55,6 +56,7 @@
     onDownloadCurrent,
     onToggleMetadata,
     metadataOpen,
+    colorPickerActive = false,
     onBackToGrid,
     isFullscreen = false,
     fullscreenControlsVisible = false,
@@ -209,6 +211,10 @@
     rotation = 0;
     flipH = false;
     flipV = false;
+  }
+
+  export function getTransformState() {
+    return { rotation, flipH, flipV };
   }
 
   // Reset pan/zoom when image changes
@@ -374,7 +380,7 @@
   }
 
   function handlePointerDown(e: PointerEvent) {
-    if (isStripMode) return;
+    if (isStripMode || colorPickerActive) return;
     if ((e.target as HTMLElement)?.closest("button, input, select")) return;
 
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -398,6 +404,7 @@
   }
 
   function handlePointerMove(e: PointerEvent) {
+    if (colorPickerActive) return;
     if (!activePointers.has(e.pointerId)) return;
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
@@ -426,6 +433,7 @@
   }
 
   function handlePointerUp(e: PointerEvent) {
+    if (colorPickerActive) return;
     const startX = dragStartX;
     const startY = dragStartY;
     const wasDragging = isDragging;
@@ -503,7 +511,7 @@
   }
 
   function handleStripClick(e: MouseEvent) {
-    if (!isFullscreen) return;
+    if (!isFullscreen || colorPickerActive) return;
     if ((e.target as HTMLElement)?.closest("button, input, select")) return;
     onToggleFullscreenControls?.();
   }
@@ -695,6 +703,7 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="strip-viewport"
+      class:picking-color={colorPickerActive}
       bind:this={stripContainerEl}
       onscroll={handleStripScroll}
       onclick={handleStripClick}
@@ -713,8 +722,9 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="stage-viewport"
-      class:grabbing={isDragging && scale > 1.01}
-      class:grabbable={scale > 1.01}
+      class:grabbing={isDragging && scale > 1.01 && !colorPickerActive}
+      class:grabbable={scale > 1.01 && !colorPickerActive}
+      class:picking-color={colorPickerActive}
       bind:this={stageEl}
       onwheel={handleWheel}
       onpointerdown={handlePointerDown}
@@ -931,6 +941,11 @@
 
   .stage-viewport.grabbing {
     cursor: grabbing;
+  }
+
+  .stage-viewport.picking-color,
+  .strip-viewport.picking-color {
+    cursor: crosshair;
   }
 
   .stage-canvas {
