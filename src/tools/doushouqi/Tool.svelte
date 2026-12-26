@@ -21,6 +21,7 @@
     ROWS,
     createNewDoushouqi,
     findBestDoushouqiMove,
+    formatMoveNotation,
     getAnimalLabel,
     getCapturedPieces,
     getDenOwner,
@@ -36,6 +37,18 @@
     type DoushouqiSide,
     type DoushouqiState,
   } from "./engine";
+  import {
+    checkDoushouqiKataGoCacheStatus,
+    getDoushouqiKataGoVisitsForDifficulty,
+    getLoadedDoushouqiKataGoInfo,
+    loadDoushouqiKataGoModel,
+    searchDoushouqiKataGoMove,
+    type DoushouqiAiEngineType,
+    type DoushouqiKataGoBackend,
+    type DoushouqiKataGoCacheStatus,
+    type DoushouqiKataGoCandidate,
+    type DoushouqiKataGoProgress,
+  } from "./katago-ai";
 
   const TOOL_ID = "doushouqi" as const;
   const COL_LABELS = ["A", "B", "C", "D", "E", "F", "G"];
@@ -47,9 +60,32 @@
   let selected = $state<[number, number] | null>(null);
   let flipped = $state(false);
   let aiThinking = $state(false);
+  let aiPlayoutText = $state("");
+
+  // KataGo neural network state
+  let aiEngine = $state<DoushouqiAiEngineType>("local");
+  let nnLoaded = $state(false);
+  let nnBackend = $state<DoushouqiKataGoBackend>("wasm");
+  let nnLoading = $state(false);
+  let nnProgress = $state<DoushouqiKataGoProgress | null>(null);
+  let nnError = $state<string | null>(null);
+  let cacheStatus = $state<DoushouqiKataGoCacheStatus | null>(null);
+  let analyzing = $state(false);
+  let lastWinrateRed = $state<number | null>(null);
+  let lastDrawProb = $state<number | null>(null);
+  let lastCandidates = $state<DoushouqiKataGoCandidate[]>([]);
+  let hintMove = $state<DoushouqiMove | null>(null);
 
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let aiTimer: ReturnType<typeof setTimeout> | null = null;
+  let loadAbort: AbortController | null = null;
+  let searchAbort: AbortController | null = null;
+
+  function formatBytes(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
 
   let topSide = $derived<DoushouqiSide>(flipped ? "r" : "b");
   let bottomSide = $derived<DoushouqiSide>(flipped ? "b" : "r");
@@ -89,7 +125,8 @@
   }
 
   function buildMeta(s: DoushouqiState) {
-    const modeStr = s.mode === "ai" ? `AI (${t(`game.ai.${s.difficulty}`)})` : t("game.mode.pvp");
+    const engineName = aiEngine === "katago" && nnLoaded ? "KataGo" : "AI";
+    const modeStr = s.mode === "ai" ? `${engineName} (${t(`game.ai.${s.difficulty}`)})` : t("game.mode.pvp");
     return {
       summary: `${t("tool.doushouqi.name")} · ${modeStr} · ${statusSummary(s)}`,
       inputPreview: `${t("game.moves")}: ${s.moveLog.length}`,
@@ -114,7 +151,90 @@
       clearTimeout(aiTimer);
       aiTimer = null;
     }
+    if (searchAbort) {
+      searchAbort.abort();
+      searchAbort = null;
+    }
     aiThinking = false;
+    analyzing = false;
+    aiPlayoutText = "";
+  }
+
+  function cancelModelLoad() {
+    if (loadAbort) {
+      loadAbort.abort();
+      loadAbort = null;
+    }
+    nnLoading = false;
+    nnProgress = null;
+  }
+
+  async function refreshCacheStatus() {
+    cacheStatus = await checkDoushouqiKataGoCacheStatus();
+  }
+
+  async function handleLoadKataGo() {
+    if (nnLoading) return;
+    nnError = null;
+    nnLoading = true;
+    const ac = new AbortController();
+    loadAbort = ac;
+    try {
+      const info = await loadDoushouqiKataGoModel((p) => {
+        nnProgress = p;
+      }, ac.signal);
+      nnLoaded = true;
+      nnBackend = info.backend;
+      aiEngine = "katago";
+      await refreshCacheStatus();
+      maybeTriggerAi();
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === "AbortError")) {
+        nnError = err instanceof Error ? err.message : String(err);
+      }
+    } finally {
+      if (loadAbort === ac) loadAbort = null;
+      nnLoading = false;
+    }
+  }
+
+  async function handleDeepAnalyze() {
+    if (!nnLoaded || aiThinking || analyzing || game.status !== "playing") return;
+    cancelAi();
+    nnError = null;
+    analyzing = true;
+    const ac = new AbortController();
+    searchAbort = ac;
+    try {
+      const snap = $state.snapshot(game);
+      const visits = nnBackend === "webgpu" ? 64 : 20;
+      const res = await searchDoushouqiKataGoMove(
+        snap.board,
+        snap.turn,
+        snap.halfMoveClock,
+        snap.positionCounts,
+        {
+          visits,
+          signal: ac.signal,
+          onPlayout: (done, total) => {
+            aiPlayoutText = `${done}/${total}`;
+          },
+        },
+      );
+      if (ac.signal.aborted) return;
+      lastWinrateRed = res.winrateRed;
+      lastDrawProb = res.drawProb;
+      lastCandidates = res.candidates;
+      hintMove = res.bestMove;
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === "AbortError")) {
+        nnError = err instanceof Error ? err.message : String(err);
+      }
+    } finally {
+      if (searchAbort === ac) searchAbort = null;
+      analyzing = false;
+      aiPlayoutText = "";
+    }
   }
 
   function playDoushouqiMoveSound(move: DoushouqiMove, next: DoushouqiState) {
@@ -136,12 +256,74 @@
     if (game.turn === game.playerSide) return;
 
     aiThinking = true;
+    if (aiEngine === "katago" && nnLoaded) {
+      const ac = new AbortController();
+      searchAbort = ac;
+      aiTimer = setTimeout(async () => {
+        aiTimer = null;
+        try {
+          const snap = $state.snapshot(game);
+          const visits = getDoushouqiKataGoVisitsForDifficulty(snap.difficulty, nnBackend);
+          const temp = snap.difficulty === "easy" ? 0.85 : 0;
+          const res = await searchDoushouqiKataGoMove(
+            snap.board,
+            snap.turn,
+            snap.halfMoveClock,
+            snap.positionCounts,
+            {
+              visits,
+              temperature: temp,
+              signal: ac.signal,
+              onPlayout: (done, total) => {
+                aiPlayoutText = `${done}/${total}`;
+              },
+            },
+          );
+          if (ac.signal.aborted) return;
+          lastWinrateRed = res.winrateRed;
+          lastDrawProb = res.drawProb;
+          lastCandidates = res.candidates;
+          hintMove = null;
+          aiThinking = false;
+          aiPlayoutText = "";
+          if (searchAbort === ac) searchAbort = null;
+          const next = makeDoushouqiMove(game, res.bestMove);
+          game = next;
+          playDoushouqiMoveSound(res.bestMove, next);
+          scheduleSave(game.status !== "playing");
+        } catch (err) {
+          if (searchAbort === ac) searchAbort = null;
+          aiThinking = false;
+          aiPlayoutText = "";
+          if (!(err instanceof DOMException && err.name === "AbortError")) {
+            nnError = err instanceof Error ? err.message : String(err);
+            // Fallback to local engine if neural search fails
+            const snap = $state.snapshot(game);
+            const fallback = findBestDoushouqiMove(
+              snap.board,
+              snap.turn,
+              snap.difficulty,
+              snap.positionCounts,
+            );
+            if (fallback) {
+              const next = makeDoushouqiMove(game, fallback);
+              game = next;
+              playDoushouqiMoveSound(fallback, next);
+              scheduleSave(game.status !== "playing");
+            }
+          }
+        }
+      }, 40);
+      return;
+    }
+
     aiTimer = setTimeout(() => {
       const snap = $state.snapshot(game);
       const best = findBestDoushouqiMove(snap.board, snap.turn, snap.difficulty, snap.positionCounts);
       aiThinking = false;
       aiTimer = null;
       if (best) {
+        hintMove = null;
         const next = makeDoushouqiMove(game, best);
         game = next;
         playDoushouqiMoveSound(best, next);
@@ -157,6 +339,10 @@
   ) {
     cancelAi();
     selected = null;
+    hintMove = null;
+    lastWinrateRed = null;
+    lastDrawProb = null;
+    lastCandidates = [];
     flipped = mode === "ai" && playerSide === "b";
     const session = startNewGameSessionId(TOOL_ID);
     docId = session.docId;
@@ -175,6 +361,8 @@
         const next = makeDoushouqiMove(game, move);
         game = next;
         selected = null;
+        hintMove = null;
+        lastCandidates = [];
         playDoushouqiMoveSound(move, next);
         scheduleSave(game.status !== "playing");
         maybeTriggerAi();
@@ -198,6 +386,8 @@
   function handleUndo() {
     cancelAi();
     selected = null;
+    hintMove = null;
+    lastCandidates = [];
     const steps = game.mode === "ai" && game.turn === game.playerSide && game.history.length >= 2 ? 2 : 1;
     game = undoDoushouqiMove(game, steps);
     playUndoSound();
@@ -216,11 +406,24 @@
     flipped = game.mode === "ai" && game.playerSide === "b";
     initialized = true;
     if (!loaded.restored) scheduleSave(true);
-    maybeTriggerAi();
+
+    const existing = getLoadedDoushouqiKataGoInfo();
+    if (existing) {
+      nnLoaded = true;
+      nnBackend = existing.backend;
+      aiEngine = "katago";
+    }
+    await refreshCacheStatus();
+    if (!nnLoaded && cacheStatus?.cached) {
+      void handleLoadKataGo();
+    } else {
+      maybeTriggerAi();
+    }
   });
 
   onDestroy(() => {
     cancelAi();
+    cancelModelLoad();
     if (saveTimer) {
       clearTimeout(saveTimer);
       scheduleSave(true);
@@ -311,18 +514,103 @@
     </div>
   </div>
 
+  <!-- Neural Network AI Bar (KataGo-AnimalChess ONNX WebGPU / WASM) -->
+  <div class="panel nn-bar">
+    <div class="nn-left">
+      <span class="nn-badge" class:nn-active={aiEngine === "katago" && nnLoaded}>
+        {aiEngine === "katago" && nnLoaded
+          ? `KataGo NN · ${nnBackend === "webgpu" ? "WebGPU" : "WASM"}`
+          : t("game.doushouqi.engineLocal")}
+      </span>
+      <span class="nn-desc">
+        {#if nnLoading && nnProgress}
+          {nnProgress.phase === "initializing"
+            ? t("game.doushouqi.nnInitializing")
+            : `${t("game.doushouqi.nnDownloading")} ${nnProgress.currentFile} (${nnProgress.percent}% · ${formatBytes(nnProgress.loadedBytes)}/${formatBytes(nnProgress.totalBytes)})`}
+        {:else if nnLoaded}
+          {t("game.doushouqi.nnReadyDesc")}
+        {:else}
+          {t("game.doushouqi.nnPromoDesc")}
+        {/if}
+      </span>
+    </div>
+
+    <div class="nn-controls">
+      {#if nnLoading}
+        <button type="button" class="btn btn-sm" onclick={cancelModelLoad}>
+          {t("common.cancel")}
+        </button>
+      {:else if nnLoaded}
+        <button
+          type="button"
+          class="btn btn-sm {aiEngine === 'katago' ? 'btn-primary' : ''}"
+          onclick={() => {
+            aiEngine = aiEngine === "katago" ? "local" : "katago";
+            maybeTriggerAi();
+          }}
+        >
+          {aiEngine === "katago" ? t("game.doushouqi.useKataGo") : t("game.doushouqi.useLocal")}
+        </button>
+        <button
+          type="button"
+          class="btn btn-sm"
+          onclick={() => void handleDeepAnalyze()}
+          disabled={aiThinking || analyzing || game.status !== "playing"}
+        >
+          {analyzing ? t("game.doushouqi.analyzing") : t("game.doushouqi.deepAnalyze")}
+        </button>
+      {:else}
+        <button type="button" class="btn btn-sm btn-primary" onclick={() => void handleLoadKataGo()}>
+          {cacheStatus?.cached ? t("game.doushouqi.enableKataGo") : t("game.doushouqi.loadKataGo")}
+        </button>
+      {/if}
+    </div>
+  </div>
+
+  {#if nnLoading && nnProgress}
+    <div class="progress-track">
+      <div class="progress-fill" style="width: {nnProgress.percent}%"></div>
+    </div>
+  {/if}
+
+  {#if nnError}
+    <div class="panel error-banner">
+      <span>{t("game.doushouqi.nnError")}: {nnError}</span>
+      <button type="button" class="btn btn-sm" onclick={() => (nnError = null)}>×</button>
+    </div>
+  {/if}
+
   <div class="dsq-layout">
     <div class="panel board-panel">
       <div class="status-bar">
         <span class="turn-indicator" class:is-win={game.status === "win"}>
           {#if aiThinking}
-            {t("game.aiThinking")}
+            {t("game.aiThinking")}{aiPlayoutText ? ` (${aiPlayoutText})` : ""}
+          {:else if analyzing}
+            {t("game.doushouqi.analyzing")}{aiPlayoutText ? ` (${aiPlayoutText})` : ""}
           {:else}
             {statusSummary(game)}
           {/if}
         </span>
         <span class="move-count">{t("game.moves")}: {game.moveLog.length}</span>
       </div>
+
+      {#if lastWinrateRed !== null}
+        {@const redPct = Math.round(lastWinrateRed * 100)}
+        {@const bluePct = 100 - redPct}
+        <div class="winrate-wrap">
+          <div class="winrate-labels">
+            <span class="wr-red">{t("game.doushouqi.redLabel")} {redPct}%</span>
+            {#if lastDrawProb !== null}
+              <span class="wr-draw">{t("game.doushouqi.drawRate")} {Math.round(lastDrawProb * 100)}%</span>
+            {/if}
+            <span class="wr-blue">{t("game.doushouqi.blueLabel")} {bluePct}%</span>
+          </div>
+          <div class="winrate-bar">
+            <div class="winrate-fill-red" style="width: {redPct}%"></div>
+          </div>
+        </div>
+      {/if}
 
       <!-- Top player info & captured enemy pieces -->
       <div class="side-tray" class:active-turn={game.turn === topSide && game.status === "playing"}>
@@ -540,6 +828,26 @@
           pointer-events="none"
         />
 
+        <!-- AI hint move indicator -->
+        {#if hintMove}
+          {@const fx = cellX(hintMove.from[1]) + CELL / 2}
+          {@const fy = cellY(hintMove.from[0]) + CELL / 2}
+          {@const tx = cellX(hintMove.to[1]) + CELL / 2}
+          {@const ty = cellY(hintMove.to[0]) + CELL / 2}
+          <line
+            x1={fx}
+            y1={fy}
+            x2={tx}
+            y2={ty}
+            stroke="#16a34a"
+            stroke-width="4"
+            stroke-dasharray="7 4"
+            stroke-linecap="round"
+            pointer-events="none"
+          />
+          <circle cx={tx} cy={ty} r="10" fill="rgba(22, 163, 74, 0.35)" stroke="#16a34a" stroke-width="2.5" pointer-events="none" />
+        {/if}
+
         <!-- Last jump arc indicator -->
         {#if game.lastMove?.isJump}
           {@const fx = cellX(game.lastMove.from[1]) + CELL / 2}
@@ -714,6 +1022,25 @@
     </div>
 
     <div class="side-column">
+      {#if lastCandidates.length > 0 && nnLoaded}
+        <div class="panel candidates-panel">
+          <div class="log-title">{t("game.doushouqi.topMoves")} (KataGo)</div>
+          <div class="candidate-list mono">
+            {#each lastCandidates.slice(0, 4) as cand, idx}
+              {@const piece = game.board[cand.move.from[0]][cand.move.from[1]]}
+              <div class="candidate-row" class:is-top={idx === 0}>
+                <span class="cand-move">
+                  {piece ? formatMoveNotation(piece, cand.move) : `${COL_LABELS[cand.move.from[1]]}${ROWS - cand.move.from[0]}→${COL_LABELS[cand.move.to[1]]}${ROWS - cand.move.to[0]}`}
+                </span>
+                <span class="cand-meta">
+                  {Math.round(cand.winrateRed * 100)}% · {cand.visits}v
+                </span>
+              </div>
+            {/each}
+          </div>
+        </div>
+      {/if}
+
       <div class="panel rules-panel">
         <div class="log-title">{t("game.doushouqi.rulesTitle")}</div>
         <div class="rank-chain">象(8) &gt; 狮(7) &gt; 虎(6) &gt; 豹(5) &gt; 狼(4) &gt; 狗(3) &gt; 猫(2) &gt; 鼠(1) &gt; 象(8)</div>
@@ -969,5 +1296,151 @@
 
   .move-num {
     color: var(--text-muted);
+  }
+
+  .nn-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 14px;
+    flex-wrap: wrap;
+  }
+
+  .nn-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .nn-badge {
+    font-size: 12px;
+    font-weight: 700;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+
+  .nn-badge.nn-active {
+    background: rgba(37, 99, 235, 0.14);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .nn-desc {
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+
+  .nn-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .progress-track {
+    width: 100%;
+    height: 5px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    background: var(--accent);
+    transition: width 0.15s ease;
+  }
+
+  .error-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 12px;
+    border-color: #ef4444;
+    color: #dc2626;
+    font-size: 12.5px;
+  }
+
+  .winrate-wrap {
+    width: 100%;
+    max-width: 504px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .winrate-labels {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+
+  .wr-red {
+    color: #b91c1c;
+  }
+
+  .wr-blue {
+    color: #1d4ed8;
+  }
+
+  .wr-draw {
+    color: var(--text-muted);
+    font-weight: 500;
+  }
+
+  .winrate-bar {
+    width: 100%;
+    height: 7px;
+    border-radius: 999px;
+    background: #1d4ed8;
+    overflow: hidden;
+  }
+
+  .winrate-fill-red {
+    height: 100%;
+    background: #dc2626;
+    transition: width 0.25s ease;
+  }
+
+  .candidates-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .candidate-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+  }
+
+  .candidate-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 6px;
+    border-radius: 5px;
+    background: var(--bg-subtle);
+  }
+
+  .candidate-row.is-top {
+    border: 1px solid rgba(22, 163, 74, 0.45);
+    font-weight: 600;
+  }
+
+  .cand-meta {
+    color: var(--text-muted);
+    font-size: 11.5px;
   }
 </style>

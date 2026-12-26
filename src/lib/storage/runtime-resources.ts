@@ -74,6 +74,12 @@ import {
   deleteShogiNnueCache,
   prefetchShogiNnueAssets,
 } from "../../tools/shogi/shogi-nnue-ai";
+import {
+  DOUSHOUQI_KATAGO_ESTIMATED_BYTES,
+  checkDoushouqiKataGoCacheStatus,
+  deleteDoushouqiKataGoCache,
+  prefetchDoushouqiKataGoModel,
+} from "../../tools/doushouqi/katago-ai";
 
 export interface ResourceProgress {
   loadedBytes: number;
@@ -399,6 +405,15 @@ export async function getAllRuntimeResources(): Promise<RuntimeResourceItem[]> {
       requiredForAll: true,
       source: "cdn",
     },
+    {
+      id: "doushouqi-katago-int8",
+      toolId: "doushouqi",
+      nameKey: "data.res.doushouqiKatago.name",
+      descKey: "data.res.doushouqiKatago.desc",
+      estimatedBytes: DOUSHOUQI_KATAGO_ESTIMATED_BYTES,
+      requiredForAll: true,
+      source: "local",
+    },
   ];
 
   return items;
@@ -628,7 +643,7 @@ export async function inspectAllResources(): Promise<{
   statuses: Record<string, RuntimeResourceStatus>;
   overview: CacheStorageOverview;
 }> {
-  const [resources, manifest, ffmpegStatus, pandocStatus, ocrStatuses, whisperSummary, dictStatus, hwStatus, kuromojiStatus, ipDbMeta, katagoStatus, rapfiStatus, stockfishStatus, pikafishStatus, shogiNnueStatus, overview] = await Promise.all([
+  const [resources, manifest, ffmpegStatus, pandocStatus, ocrStatuses, whisperSummary, dictStatus, hwStatus, kuromojiStatus, ipDbMeta, katagoStatus, rapfiStatus, stockfishStatus, pikafishStatus, shogiNnueStatus, doushouqiKatagoStatus, overview] = await Promise.all([
     getAllRuntimeResources(),
     loadSameOriginManifest(),
     checkFfmpegStatusDirect(),
@@ -644,6 +659,7 @@ export async function inspectAllResources(): Promise<{
     checkStockfishCacheStatus(),
     checkPikafishCacheStatus(),
     checkShogiNnueCacheStatus(),
+    checkDoushouqiKataGoCacheStatus(),
     inspectCacheOverview(),
   ]);
 
@@ -719,6 +735,10 @@ export async function inspectAllResources(): Promise<{
       sizeBytes: shogiNnueStatus.sizeBytes,
       cachedFiles: shogiNnueStatus.cachedFiles,
       totalFiles: shogiNnueStatus.totalFiles,
+    },
+    "doushouqi-katago-int8": {
+      cached: doushouqiKatagoStatus.cached,
+      sizeBytes: doushouqiKatagoStatus.sizeBytes,
     },
   };
 
@@ -1050,6 +1070,21 @@ export async function downloadRuntimeResource(
       },
       signal,
     );
+    return;
+  }
+
+  if (id === "doushouqi-katago-int8") {
+    await prefetchDoushouqiKataGoModel(
+      (p) => {
+        onProgress?.({
+          loadedBytes: p.loadedBytes,
+          totalBytes: p.totalBytes,
+          percent: p.percent,
+          currentFile: p.currentFile,
+        });
+      },
+      signal,
+    );
   }
 }
 
@@ -1176,6 +1211,11 @@ export async function deleteRuntimeResource(id: string): Promise<void> {
 
   if (id === "shogi-nnue-wasm") {
     await deleteShogiNnueCache();
+    return;
+  }
+
+  if (id === "doushouqi-katago-int8") {
+    await deleteDoushouqiKataGoCache();
   }
 }
 
