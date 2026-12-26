@@ -553,11 +553,11 @@
         </button>
         <button
           type="button"
-          class="btn btn-sm"
+          class="btn btn-sm nn-analyze-btn"
           onclick={() => void handleDeepAnalyze()}
           disabled={aiThinking || analyzing || game.status !== "playing"}
         >
-          {analyzing ? t("game.doushouqi.analyzing") : t("game.doushouqi.deepAnalyze")}
+          {t("game.doushouqi.deepAnalyze")}
         </button>
       {:else}
         <button type="button" class="btn btn-sm btn-primary" onclick={() => void handleLoadKataGo()}>
@@ -565,13 +565,13 @@
         </button>
       {/if}
     </div>
-  </div>
 
-  {#if nnLoading && nnProgress}
-    <div class="progress-track">
-      <div class="progress-fill" style="width: {nnProgress.percent}%"></div>
-    </div>
-  {/if}
+    {#if nnLoading && nnProgress}
+      <div class="progress-track">
+        <div class="progress-fill" style="width: {nnProgress.percent}%"></div>
+      </div>
+    {/if}
+  </div>
 
   {#if nnError}
     <div class="panel error-banner">
@@ -595,16 +595,17 @@
         <span class="move-count">{t("game.moves")}: {game.moveLog.length}</span>
       </div>
 
-      {#if lastWinrateRed !== null}
-        {@const redPct = Math.round(lastWinrateRed * 100)}
+      {#if nnLoaded}
+        {@const hasEval = lastWinrateRed !== null}
+        {@const redPct = hasEval ? Math.round(lastWinrateRed! * 100) : 50}
         {@const bluePct = 100 - redPct}
-        <div class="winrate-wrap">
+        <div class="winrate-wrap" class:is-idle={!hasEval}>
           <div class="winrate-labels">
-            <span class="wr-red">{t("game.doushouqi.redLabel")} {redPct}%</span>
-            {#if lastDrawProb !== null}
-              <span class="wr-draw">{t("game.doushouqi.drawRate")} {Math.round(lastDrawProb * 100)}%</span>
-            {/if}
-            <span class="wr-blue">{t("game.doushouqi.blueLabel")} {bluePct}%</span>
+            <span class="wr-red">{t("game.doushouqi.redLabel")} {hasEval ? `${redPct}%` : "--"}</span>
+            <span class="wr-draw">
+              {t("game.doushouqi.drawRate")} {lastDrawProb !== null ? `${Math.round(lastDrawProb * 100)}%` : "--"}
+            </span>
+            <span class="wr-blue">{t("game.doushouqi.blueLabel")} {hasEval ? `${bluePct}%` : "--"}</span>
           </div>
           <div class="winrate-bar">
             <div class="winrate-fill-red" style="width: {redPct}%"></div>
@@ -1120,11 +1121,21 @@
   .status-bar {
     width: 100%;
     max-width: 504px;
+    min-height: 22px;
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 8px;
     font-size: 13.5px;
     font-weight: 600;
+  }
+
+  .turn-indicator {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
   }
 
   .turn-indicator.is-win {
@@ -1135,21 +1146,25 @@
     font-size: 12px;
     color: var(--text-muted);
     font-weight: 500;
+    white-space: nowrap;
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
   }
 
   .side-tray {
     width: 100%;
     max-width: 504px;
+    height: 42px;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 7px 12px;
+    padding: 0 12px;
     border-radius: 8px;
     background: var(--bg-subtle);
     border: 1px solid var(--border);
-    min-height: 42px;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    overflow: hidden;
   }
 
   .side-tray.active-turn {
@@ -1162,6 +1177,7 @@
     padding: 2px 8px;
     border-radius: 999px;
     white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .side-badge.red {
@@ -1178,12 +1194,20 @@
     display: flex;
     align-items: center;
     gap: 5px;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .captured-list::-webkit-scrollbar {
+    display: none;
   }
 
   .captured-empty {
     font-size: 12px;
     color: var(--text-muted);
+    white-space: nowrap;
   }
 
   .captured-chip {
@@ -1192,6 +1216,7 @@
     justify-content: center;
     width: 26px;
     height: 26px;
+    flex-shrink: 0;
     border-radius: 999px;
     font-family: serif;
     font-size: 14px;
@@ -1299,6 +1324,8 @@
   }
 
   .nn-bar {
+    position: relative;
+    overflow: hidden;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1344,10 +1371,16 @@
     flex-wrap: wrap;
   }
 
+  .nn-analyze-btn {
+    white-space: nowrap;
+  }
+
   .progress-track {
-    width: 100%;
-    height: 5px;
-    border-radius: 999px;
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 3px;
     background: var(--bg-subtle);
     overflow: hidden;
   }
@@ -1372,17 +1405,33 @@
   .winrate-wrap {
     width: 100%;
     max-width: 504px;
+    height: 28px;
+    flex-shrink: 0;
     display: flex;
     flex-direction: column;
+    justify-content: center;
     gap: 4px;
+  }
+
+  .winrate-wrap.is-idle .winrate-bar {
+    background: var(--border);
+  }
+
+  .winrate-wrap.is-idle .winrate-fill-red {
+    background: var(--border);
   }
 
   .winrate-labels {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 6px;
+    height: 17px;
+    line-height: 17px;
     font-size: 11.5px;
     font-weight: 600;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
   }
 
   .wr-red {

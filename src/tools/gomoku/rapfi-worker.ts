@@ -274,15 +274,44 @@ function handleSearch(msg: SearchMessage): void {
     engine.sendCommand(`INFO max_depth ${msg.maxDepth > 0 ? msg.maxDepth : 99}`);
     engine.sendCommand(`INFO max_node ${msg.maxNodes > 0 ? msg.maxNodes : 0}`);
 
-    const lines: string[] = [];
+    const ownMoves: string[] = [];
+    const oppMoves: string[] = [];
     const size = msg.board.length;
     for (let r = 0; r < size; r++) {
       for (let c = 0; c < size; c++) {
         const st = msg.board[r][c];
-        if (st !== 0) {
-          // Gomocup BOARD: field 1 = own stone (side to move), field 2 = opponent stone
-          const field = st === msg.side ? 1 : 2;
-          lines.push(`${c},${r},${field}`);
+        if (st === msg.side) {
+          ownMoves.push(`${c},${r},1`);
+        } else if (st !== 0) {
+          oppMoves.push(`${c},${r},2`);
+        }
+      }
+    }
+
+    // Gomocup BOARD requires alternating move order ending with opponent's stone (field 2),
+    // otherwise Rapfi infers the wrong side-to-move from the last entry.
+    const lines: string[] = [];
+    let iOwn = 0;
+    let iOpp = 0;
+    let takeOwn = ownMoves.length >= oppMoves.length;
+    while (iOwn < ownMoves.length || iOpp < oppMoves.length) {
+      if (takeOwn && iOwn < ownMoves.length) {
+        lines.push(ownMoves[iOwn++]);
+      } else if (!takeOwn && iOpp < oppMoves.length) {
+        lines.push(oppMoves[iOpp++]);
+      } else if (iOwn < ownMoves.length) {
+        lines.push(ownMoves[iOwn++]);
+      } else {
+        lines.push(oppMoves[iOpp++]);
+      }
+      takeOwn = !takeOwn;
+    }
+    if (oppMoves.length > 0 && lines.length > 1 && lines[lines.length - 1].endsWith(",1")) {
+      for (let i = lines.length - 2; i >= 0; i--) {
+        if (lines[i].endsWith(",2")) {
+          const [lastOpp] = lines.splice(i, 1);
+          lines.push(lastOpp);
+          break;
         }
       }
     }

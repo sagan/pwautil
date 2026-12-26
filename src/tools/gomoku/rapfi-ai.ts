@@ -535,13 +535,13 @@ export function getRapfiConfigForDifficulty(difficulty: GomokuDifficulty): {
 } {
   switch (difficulty) {
     case "easy":
-      return { timeoutMs: 120, maxDepth: 2, maxNodes: 200 };
+      return { timeoutMs: 150, maxDepth: 4, maxNodes: 1500 };
     case "medium":
-      return { timeoutMs: 320, maxDepth: 5, maxNodes: 3000 };
+      return { timeoutMs: 400, maxDepth: 12, maxNodes: 0 };
     case "hard":
-      return { timeoutMs: 850, maxDepth: 99, maxNodes: 0 };
+      return { timeoutMs: 1000, maxDepth: 99, maxNodes: 0 };
     case "master":
-      return { timeoutMs: 2200, maxDepth: 99, maxNodes: 0 };
+      return { timeoutMs: 2500, maxDepth: 99, maxNodes: 0 };
   }
 }
 

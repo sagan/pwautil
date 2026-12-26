@@ -477,9 +477,14 @@ function writeDoushouqiV7IntoBatch(
   const binOff = batchIdx * BIN_STRIDE;
   const globOff = batchIdx * GLOBAL_STRIDE;
   const opp = oppositeSide(turn);
+  // KataGo AnimalChess2025 uses canonical bottom-to-top perspective:
+  // rotate 180° (flipX + flipY) when Blue (P_WHITE) is to move so `turn`'s den is always at (8, 3).
+  const rot180 = turn === "b";
 
   const setBin = (ch: number, r: number, c: number) => {
-    binBatch[binOff + ch * AREA + r * COLS + c] = 1.0;
+    const rr = rot180 ? ROWS - 1 - r : r;
+    const cc = rot180 ? COLS - 1 - c : c;
+    binBatch[binOff + ch * AREA + rr * COLS + cc] = 1.0;
   };
 
   for (let r = 0; r < ROWS; r++) {
@@ -510,8 +515,8 @@ function writeDoushouqiV7IntoBatch(
     setBin(38, chosenFrom[0], chosenFrom[1]);
   }
 
+  // resultsBeforeNN.inited = true, winner = C_WALL (game in progress; global[2] is 1 ONLY if draw!)
   globalBatch[globOff + 1] = 1.0;
-  globalBatch[globOff + 2] = 1.0;
 }
 
 function softmax3(a: number, b: number, c: number): [number, number, number] {
@@ -580,7 +585,17 @@ async function evaluateBatch(reqs: EvalRequest[]): Promise<RawEval[]> {
   const allValues = outputs["value_logits"].data as Float32Array;
 
   for (let b = 0; b < batchSize; b++) {
-    const policyLogits = allPolicies.slice(b * AREA, (b + 1) * AREA);
+    const req = reqs[uncachedIndices[b]];
+    const rawPolicy = allPolicies.subarray(b * AREA, (b + 1) * AREA);
+    const policyLogits = new Float32Array(AREA);
+    if (req.turn === "b") {
+      // Un-rotate 180°: (ROWS-1-r)*COLS + (COLS-1-c) === AREA - 1 - (r*COLS + c)
+      for (let i = 0; i < AREA; i++) {
+        policyLogits[i] = rawPolicy[AREA - 1 - i];
+      }
+    } else {
+      policyLogits.set(rawPolicy);
+    }
     const vOff = b * 3;
     const [winPla, lossPla, drawProb] = softmax3(
       allValues[vOff] ?? 0,
