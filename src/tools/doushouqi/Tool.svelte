@@ -215,6 +215,7 @@
         snap.positionCounts,
         {
           visits,
+          moveNum: snap.moveLog.length,
           signal: ac.signal,
           onPlayout: (done, total) => {
             aiPlayoutText = `${done}/${total}`;
@@ -272,6 +273,7 @@
             snap.positionCounts,
             {
               visits,
+              moveNum: snap.moveLog.length,
               temperature: temp,
               signal: ac.signal,
               onPlayout: (done, total) => {

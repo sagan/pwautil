@@ -450,7 +450,8 @@ interface RawEval {
   winPla: number; // 0..1
   lossPla: number; // 0..1
   drawProb: number; // 0..1
-  valuePla: number; // [-1, +1] = win - loss
+  valuePla: number; // [-1, +1] utility including contempt
+  neutralValuePla: number; // [-1, +1] pure win - loss
 }
 
 const nnEvalCache = new Map<string, RawEval>();
@@ -460,10 +461,19 @@ function evalCacheKey(
   turn: DoushouqiSide,
   stage: 0 | 1,
   chosenFrom: [number, number] | null,
+  moveNum: number,
+  noResultUtility: number,
 ): string {
   const base = serializePosition(board, turn);
-  return stage === 1 && chosenFrom ? `${base}|1|${chosenFrom[0]},${chosenFrom[1]}` : `${base}|0`;
+  // Bucket moveNum in steps of 4 in early/midgame (exact in endgame) for high cache hit rate
+  const moveBucket = moveNum >= 260 ? moveNum : moveNum >> 2;
+  const utilKey = Math.round(noResultUtility * 100);
+  return stage === 1 && chosenFrom
+    ? `${base}|1|${chosenFrom[0]},${chosenFrom[1]}|${moveBucket}|${utilKey}`
+    : `${base}|0|${moveBucket}|${utilKey}`;
 }
+
+const DEFAULT_MAX_MOVES = 300; // Matches KataGo-AnimalChess training & Dandelion default (150 rounds = 300 plies)
 
 function writeDoushouqiV7IntoBatch(
   binBatch: Float32Array,
@@ -473,6 +483,8 @@ function writeDoushouqiV7IntoBatch(
   turn: DoushouqiSide,
   stage: 0 | 1,
   chosenFrom: [number, number] | null,
+  moveNum: number,
+  noResultUtility: number,
 ): void {
   const binOff = batchIdx * BIN_STRIDE;
   const globOff = batchIdx * GLOBAL_STRIDE;
@@ -517,6 +529,19 @@ function writeDoushouqiV7IntoBatch(
 
   // resultsBeforeNN.inited = true, winner = C_WALL (game in progress; global[2] is 1 ONLY if draw!)
   globalBatch[globOff + 1] = 1.0;
+
+  // maxmoves = 300 (global[8..14])
+  const dif = Math.max(0, DEFAULT_MAX_MOVES - moveNum);
+  globalBatch[globOff + 8] = 1.0;
+  globalBatch[globOff + 9] = Math.exp(-dif / 150.0);
+  globalBatch[globOff + 10] = Math.exp(-dif / 50.0);
+  globalBatch[globOff + 11] = Math.exp(-dif / 15.0);
+  globalBatch[globOff + 12] = Math.exp(-dif / 5.0);
+  globalBatch[globOff + 13] = Math.exp(-dif / 1.5);
+  globalBatch[globOff + 14] = 2 * (Math.floor(dif) % 2) - 1;
+
+  // noResultUtility from current player's perspective (negative = aggressive / avoid passive draws)
+  globalBatch[globOff + 25] = noResultUtility;
 }
 
 function softmax3(a: number, b: number, c: number): [number, number, number] {
@@ -533,6 +558,8 @@ interface EvalRequest {
   turn: DoushouqiSide;
   stage: 0 | 1;
   chosenFrom: [number, number] | null;
+  moveNum: number;
+  noResultUtility: number;
 }
 
 async function evaluateBatch(reqs: EvalRequest[]): Promise<RawEval[]> {
@@ -546,7 +573,14 @@ async function evaluateBatch(reqs: EvalRequest[]): Promise<RawEval[]> {
 
   for (let i = 0; i < reqs.length; i++) {
     const req = reqs[i];
-    const key = evalCacheKey(req.board, req.turn, req.stage, req.chosenFrom);
+    const key = evalCacheKey(
+      req.board,
+      req.turn,
+      req.stage,
+      req.chosenFrom,
+      req.moveNum,
+      req.noResultUtility,
+    );
     const hit = nnEvalCache.get(key);
     if (hit) {
       results[i] = hit;
@@ -570,7 +604,17 @@ async function evaluateBatch(reqs: EvalRequest[]): Promise<RawEval[]> {
 
   for (let b = 0; b < batchSize; b++) {
     const req = reqs[uncachedIndices[b]];
-    writeDoushouqiV7IntoBatch(binBatch, globalBatch, b, req.board, req.turn, req.stage, req.chosenFrom);
+    writeDoushouqiV7IntoBatch(
+      binBatch,
+      globalBatch,
+      b,
+      req.board,
+      req.turn,
+      req.stage,
+      req.chosenFrom,
+      req.moveNum,
+      req.noResultUtility,
+    );
   }
 
   const binTensor = new ort.Tensor("float32", binBatch, [batchSize, 40, ROWS, COLS]);
@@ -602,12 +646,16 @@ async function evaluateBatch(reqs: EvalRequest[]): Promise<RawEval[]> {
       allValues[vOff + 1] ?? 0,
       allValues[vOff + 2] ?? 0,
     );
+    // Match engine2024.cfg: noResultUtilityReduce = 0.5
+    const neutralValuePla = winPla - lossPla;
+    const valuePla = Math.max(-1, Math.min(1, neutralValuePla + req.noResultUtility * 0.5 * drawProb));
     const ev: RawEval = {
       policyLogits,
       winPla,
       lossPla,
       drawProb,
-      valuePla: winPla - lossPla,
+      valuePla,
+      neutralValuePla,
     };
     const key = uncachedKeys[b];
     if (nnEvalCache.size >= MAX_NN_CACHE_ENTRIES) {
@@ -638,11 +686,14 @@ interface MctsNode {
   prior: number;
   visits: number;
   virtualLoss: number;
-  valueSum: number; // sum of values in [-1, +1] from THIS node's `turn` perspective
+  valueSum: number; // sum of utility values in [-1, +1] from THIS node's `turn` perspective
+  neutralValueSum: number; // sum of pure (win - loss) values for display
   expanded: boolean;
   terminal: boolean;
   terminalValue: number; // from THIS node's `turn` perspective
+  terminalNeutralValue: number;
   halfMoveClock: number;
+  moveNum: number;
   positionCounts: Map<string, number>;
   children: MctsNode[];
 }
@@ -695,6 +746,8 @@ export async function searchDoushouqiKataGoMove(
   positionCountsRecord: Record<string, number>,
   options: {
     visits: number;
+    moveNum?: number;
+    contempt?: number; // negative = active/aggressive (avoid shuffling draws); default -0.75
     temperature?: number;
     maxTimeMs?: number;
     signal?: AbortSignal;
@@ -702,6 +755,12 @@ export async function searchDoushouqiKataGoMove(
   },
 ): Promise<DoushouqiKataGoSearchResult> {
   const t0 = performance.now();
+  const rootMoveNum = options.moveNum ?? 0;
+  // Dou Shou Qi is ~99% draw under passive balanced play; moderate negative contempt
+  // encourages sharp, active attacking lines (just like Dandelion's aggressive mode) without blundering.
+  const rootContempt = options.contempt ?? -0.75;
+  const noResUtilFor = (side: DoushouqiSide): number => (side === turn ? rootContempt : -rootContempt);
+
   const legalMoves = getLegalDoushouqiMoves(board, turn);
   if (legalMoves.length === 0) {
     throw new Error("No legal moves available");
@@ -736,10 +795,13 @@ export async function searchDoushouqiKataGoMove(
     visits: 0,
     virtualLoss: 0,
     valueSum: 0,
+    neutralValueSum: 0,
     expanded: false,
     terminal: false,
     terminalValue: 0,
+    terminalNeutralValue: 0,
     halfMoveClock,
+    moveNum: rootMoveNum,
     positionCounts: rootCounts,
     children: [],
   };
@@ -752,6 +814,7 @@ export async function searchDoushouqiKataGoMove(
     if (moves.length === 0) {
       node.terminal = true;
       node.terminalValue = -1;
+      node.terminalNeutralValue = -1;
       return;
     }
 
@@ -776,10 +839,13 @@ export async function searchDoushouqiKataGoMove(
           visits: 0,
           virtualLoss: 0,
           valueSum: 0,
+          neutralValueSum: 0,
           expanded: false,
           terminal: false,
           terminalValue: 0,
+          terminalNeutralValue: 0,
           halfMoveClock: node.halfMoveClock,
+          moveNum: node.moveNum,
           positionCounts: node.positionCounts,
           children: [],
         };
@@ -806,12 +872,15 @@ export async function searchDoushouqiKataGoMove(
 
         let terminal = false;
         let terminalValue = 0;
+        let terminalNeutralValue = 0;
         if (getDenOwner(m.to[0], m.to[1]) === nextTurn || countPieces(nb, nextTurn) === 0) {
           terminal = true;
           terminalValue = -1;
+          terminalNeutralValue = -1;
         } else if (rep >= 3 || nextClock >= 100) {
           terminal = true;
-          terminalValue = 0;
+          terminalValue = noResUtilFor(nextTurn) * 0.5;
+          terminalNeutralValue = 0;
         }
 
         return {
@@ -825,10 +894,13 @@ export async function searchDoushouqiKataGoMove(
           visits: 0,
           virtualLoss: 0,
           valueSum: 0,
+          neutralValueSum: 0,
           expanded: false,
           terminal,
           terminalValue,
+          terminalNeutralValue,
           halfMoveClock: nextClock,
+          moveNum: node.moveNum + 1,
           positionCounts: nextCounts,
           children: [],
         };
@@ -838,16 +910,24 @@ export async function searchDoushouqiKataGoMove(
 
   // 1. Expand root (stage 0)
   const [rootEval] = await evaluateBatch([
-    { board: root.board, turn: root.turn, stage: 0, chosenFrom: null },
+    {
+      board: root.board,
+      turn: root.turn,
+      stage: 0,
+      chosenFrom: null,
+      moveNum: root.moveNum,
+      noResultUtility: noResUtilFor(root.turn),
+    },
   ]);
   populateChildren(root, rootEval);
   root.visits = 1;
   root.valueSum = rootEval.valuePla;
+  root.neutralValueSum = rootEval.neutralValuePla;
 
   const maxPlayouts = Math.max(2, options.visits);
   const maxTimeMs = options.maxTimeMs ?? (activeBackend === "webgpu" ? 4500 : 4000);
   const batchSize = activeBackend === "webgpu" ? 8 : 2;
-  const cPuct = 1.4;
+  const cPuct = 0.5; // Matches KataGo-AnimalChess engine2024.cfg (cpuctExploration = 0.5)
 
   // 2. Run Virtual-Loss Batched PUCT simulations
   let simDone = 1;
@@ -912,6 +992,8 @@ export async function searchDoushouqiKataGoMove(
           turn: curr.turn,
           stage: curr.stage,
           chosenFrom: curr.chosenFrom,
+          moveNum: curr.moveNum,
+          noResultUtility: noResUtilFor(curr.turn),
         });
         evalPathIndices.push(pendingPaths.length - 1);
       }
@@ -931,6 +1013,7 @@ export async function searchDoushouqiKataGoMove(
       const leaf = path[path.length - 1];
       const ev = evalByPathIdx.get(pIdx);
       const leafVal = leaf.terminal ? leaf.terminalValue : (ev?.valuePla ?? 0);
+      const leafNeutral = leaf.terminal ? leaf.terminalNeutralValue : (ev?.neutralValuePla ?? 0);
       const leafTurn = leaf.turn;
 
       for (let i = path.length - 1; i >= 0; i--) {
@@ -938,6 +1021,7 @@ export async function searchDoushouqiKataGoMove(
         n.virtualLoss -= 1;
         n.visits += 1;
         n.valueSum += n.turn === leafTurn ? leafVal : -leafVal;
+        n.neutralValueSum += n.turn === leafTurn ? leafNeutral : -leafNeutral;
       }
     }
 
@@ -954,7 +1038,7 @@ export async function searchDoushouqiKataGoMove(
     if (s1.children.length === 0) continue;
     for (const s0 of s1.children) {
       if (!s0.moveFromParent) continue;
-      const valRoot = s0.visits > 0 ? -(s0.valueSum / s0.visits) : rootEval.valuePla;
+      const valRoot = s0.visits > 0 ? -(s0.neutralValueSum / s0.visits) : rootEval.neutralValuePla;
       const wrRoot = Math.max(0, Math.min(1, (valRoot + 1) * 0.5));
       const winrateRed = turn === "r" ? wrRoot : 1 - wrRoot;
       candidates.push({
@@ -971,7 +1055,14 @@ export async function searchDoushouqiKataGoMove(
     const topS1 = [...root.children].sort((a, b) => b.prior - a.prior)[0];
     if (topS1 && !topS1.expanded) {
       const [ev] = await evaluateBatch([
-        { board: topS1.board, turn: topS1.turn, stage: 1, chosenFrom: topS1.chosenFrom },
+        {
+          board: topS1.board,
+          turn: topS1.turn,
+          stage: 1,
+          chosenFrom: topS1.chosenFrom,
+          moveNum: topS1.moveNum,
+          noResultUtility: noResUtilFor(topS1.turn),
+        },
       ]);
       populateChildren(topS1, ev);
     }
@@ -1009,10 +1100,9 @@ export async function searchDoushouqiKataGoMove(
     }
   }
 
-  // Root winrate summary
-  const rootVal = root.visits > 0 ? root.valueSum / root.visits : rootEval.valuePla;
-  const wrRoot = Math.max(0, Math.min(1, (rootVal + 1) * 0.5));
-  const winrateRed = turn === "r" ? wrRoot : 1 - wrRoot;
+  // Root winrate summary (use neutral win - loss + 0.5*draw so contempt doesn't skew the displayed winrate bar)
+  const neutralRootWr = Math.max(0, Math.min(1, rootEval.winPla + 0.5 * rootEval.drawProb));
+  const winrateRed = turn === "r" ? neutralRootWr : 1 - neutralRootWr;
   const winProbRed = turn === "r" ? rootEval.winPla : rootEval.lossPla;
 
   return {
