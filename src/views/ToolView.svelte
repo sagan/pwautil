@@ -481,6 +481,23 @@
     font-size: clamp(10px, 1.4vh, 16px);
   }
 
+  .game-fullscreen-stage.is-fullscreen :global(.picross-board-scroll),
+  .game-fullscreen-stage:fullscreen :global(.picross-board-scroll) {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    display: flex;
+    align-items: safe center;
+    justify-content: safe center;
+    overflow: auto;
+    padding: 4px;
+  }
+
+  .game-fullscreen-stage.is-fullscreen :global(.picross-shell .status-bar),
+  .game-fullscreen-stage:fullscreen :global(.picross-shell .status-bar) {
+    max-width: none;
+  }
+
   /* Tall aspect-ratio boards (Xiangqi, Shogi, Doushouqi, Huarongdao) */
   .game-fullscreen-stage.is-fullscreen :global(.xq-svg),
   .game-fullscreen-stage:fullscreen :global(.xq-svg) {
@@ -559,6 +576,13 @@
       flex: 0 0 auto;
       min-height: auto;
       justify-content: flex-start;
+    }
+
+    .game-fullscreen-stage.is-fullscreen :global(.picross-board-scroll),
+    .game-fullscreen-stage:fullscreen :global(.picross-board-scroll) {
+      flex: 0 0 auto;
+      min-height: auto;
+      align-items: flex-start;
     }
   }
 

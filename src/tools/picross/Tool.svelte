@@ -8,6 +8,7 @@
     startNewGameSessionId,
   } from "../../lib/games/game-session";
   import GameToolbarControls from "../../lib/games/GameToolbarControls.svelte";
+  import { gameFullscreen } from "../../lib/games/fullscreen.svelte";
   import {
     playErrorSound,
     playFlagSound,
@@ -98,6 +99,8 @@
   let activeHint = $state<PicrossHint | null>(null);
   let showHintExplain = $state(false);
   let mistakeCells = $state<Set<string>>(new Set());
+  let boardScrollEl = $state<HTMLDivElement | null>(null);
+  let stageSize = $state({ w: 0, h: 0 });
   let drag = $state<DragState>({
     active: false,
     targetValue: 1,
@@ -202,6 +205,33 @@
   let maxColClueCount = $derived(
     Math.max(1, ...game.colClues.map((c) => Math.max(1, c.length))),
   );
+
+  let fullscreenSizing = $derived.by(() => {
+    if (!gameFullscreen.active || stageSize.w < 120 || stageSize.h < 120) return null;
+    const hasTwoDigitRowClue = game.rowClues.some((row) => row.some((n) => n >= 10));
+    const rowClueCols = maxRowClueCount * (hasTwoDigitRowClue ? 0.68 : 0.56);
+    const colClueRows = maxColClueCount * 0.56;
+    const availW = Math.max(120, stageSize.w - 28);
+    const availH = Math.max(120, stageSize.h - 24);
+    const byW = availW / (game.cols + rowClueCols);
+    const byH = availH / (game.rows + colClueRows);
+    const cell = Math.floor(Math.max(14, Math.min(byW, byH, 108)));
+    const clueFont = Math.max(10, Math.min(24, Math.round(cell * 0.44)));
+    return { cell, clueFont };
+  });
+
+  $effect(() => {
+    const el = boardScrollEl;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      stageSize = { w: rect.width, h: rect.height };
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
 
   let activeRow = $derived(hovered ? hovered[0] : selected ? selected[0] : -1);
   let activeCol = $derived(hovered ? hovered[1] : selected ? selected[1] : -1);
@@ -1288,10 +1318,10 @@
         </span>
       </div>
 
-      <div class="picross-board-scroll">
+      <div class="picross-board-scroll" bind:this={boardScrollEl}>
         <div
           class="picross-board size-{game.cols <= 5 ? 'sm' : game.cols <= 10 ? 'md' : game.cols <= 15 ? 'lg' : game.cols <= 20 ? 'xl' : 'xxl'}"
-          style="--cols: {game.cols}; --rows: {game.rows}; --max-row-clues: {maxRowClueCount}; --max-col-clues: {maxColClueCount};"
+          style="--cols: {game.cols}; --rows: {game.rows}; --max-row-clues: {maxRowClueCount}; --max-col-clues: {maxColClueCount};{fullscreenSizing ? ` --cell-size: ${fullscreenSizing.cell}px; --clue-font: ${fullscreenSizing.clueFont}px;` : ''}"
           oncontextmenu={(e) => e.preventDefault()}
           onpointerleave={() => {
             hovered = null;
@@ -2070,10 +2100,10 @@
   }
 
   .mini-svg {
-    width: min(100%, 64px);
-    height: min(100%, 64px);
-    max-width: 64px;
-    max-height: 64px;
+    width: 100%;
+    height: 100%;
+    max-width: calc(var(--cell-size) * 3.2);
+    max-height: calc(var(--cell-size) * 3.2);
     background: var(--bg-elevated);
     border: 1px solid var(--border);
     border-radius: 3px;
@@ -2098,7 +2128,7 @@
     gap: 1px;
     padding: 5px 1px 4px;
     border-right: 1px solid var(--border);
-    min-height: calc(var(--max-col-clues) * 16px + 10px);
+    min-height: calc(var(--max-col-clues) * (var(--clue-font) * 1.2 + 2px) + 10px);
     transition: background 0.08s;
   }
 
