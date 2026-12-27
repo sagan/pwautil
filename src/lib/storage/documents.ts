@@ -25,6 +25,7 @@ export type DocumentToolId =
   | "checkers"
   | "backgammon"
   | "sudoku"
+  | "picross"
   | "huarongdao";
 
 export const DOCUMENT_TOOL_IDS: readonly DocumentToolId[] = [
@@ -54,6 +55,7 @@ export const DOCUMENT_TOOL_IDS: readonly DocumentToolId[] = [
   "checkers",
   "backgammon",
   "sudoku",
+  "picross",
   "huarongdao",
 ];
 

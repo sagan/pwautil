@@ -418,6 +418,8 @@
   .game-fullscreen-stage:fullscreen :global(.bg-layout),
   .game-fullscreen-stage.is-fullscreen :global(.sudoku-layout),
   .game-fullscreen-stage:fullscreen :global(.sudoku-layout),
+  .game-fullscreen-stage.is-fullscreen :global(.picross-layout),
+  .game-fullscreen-stage:fullscreen :global(.picross-layout),
   .game-fullscreen-stage.is-fullscreen :global(.hrd-layout),
   .game-fullscreen-stage:fullscreen :global(.hrd-layout) {
     flex: 1;
@@ -541,6 +543,8 @@
     .game-fullscreen-stage:fullscreen :global(.bg-layout),
     .game-fullscreen-stage.is-fullscreen :global(.sudoku-layout),
     .game-fullscreen-stage:fullscreen :global(.sudoku-layout),
+    .game-fullscreen-stage.is-fullscreen :global(.picross-layout),
+    .game-fullscreen-stage:fullscreen :global(.picross-layout),
     .game-fullscreen-stage.is-fullscreen :global(.hrd-layout),
     .game-fullscreen-stage:fullscreen :global(.hrd-layout) {
       flex: 0 0 auto;
