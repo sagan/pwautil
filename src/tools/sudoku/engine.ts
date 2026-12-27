@@ -1,12 +1,39 @@
+import { gradeSudokuGrid, type GradedDifficulty, type SudokuGradeResult } from "./grader";
+
 export type SudokuDifficulty = "easy" | "medium" | "hard" | "expert" | "custom";
+
+export type SudokuColorId = "red" | "orange" | "yellow" | "green" | "blue" | "purple";
+
+export const SUDOKU_COLORS: readonly SudokuColorId[] = [
+  "red",
+  "orange",
+  "yellow",
+  "green",
+  "blue",
+  "purple",
+];
+
+const VALID_COLOR_SET = new Set<string>(SUDOKU_COLORS);
 
 export interface SudokuCell {
   given: number; // 0 = empty, 1..9 = fixed initial clue
   value: number; // 0 = empty, 1..9 = user/AI filled
-  notes: number[]; // multi-digit temporary notes (0..9)
+  notes: number[]; // Center candidates (1..9)
+  cornerNotes: number[]; // Corner marks / Snyder notation (1..9)
+  cellColor: SudokuColorId | null; // Cell background color
+  noteColors: Record<number, SudokuColorId>; // Candidate digit (1..9) -> color
 }
 
 export interface SudokuSnapshot {
+  cells: SudokuCell[][];
+}
+
+export interface SudokuCheckpoint {
+  id: string;
+  name: string;
+  createdAt: number;
+  elapsedSeconds: number;
+  filledCount: number;
   cells: SudokuCell[][];
 }
 
@@ -18,26 +45,134 @@ export interface SudokuState {
   won: boolean;
   customMode: boolean;
   history: SudokuSnapshot[];
+  redoHistory: SudokuSnapshot[];
+  checkpoints: SudokuCheckpoint[];
 }
 
 function emptyGrid(): number[][] {
   return Array.from({ length: 9 }, () => Array(9).fill(0));
 }
 
+export function createEmptyCell(given = 0, value = 0): SudokuCell {
+  return {
+    given,
+    value,
+    notes: [],
+    cornerNotes: [],
+    cellColor: null,
+    noteColors: {},
+  };
+}
+
+function sanitizeDigits(arr: unknown): number[] {
+  if (!Array.isArray(arr)) return [];
+  const set = new Set<number>();
+  for (const v of arr) {
+    if (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 9) {
+      set.add(v);
+    }
+  }
+  return Array.from(set).sort((a, b) => a - b);
+}
+
+function sanitizeNoteColors(raw: unknown): Record<number, SudokuColorId> {
+  const out: Record<number, SudokuColorId> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const d = Number(k);
+    if (Number.isInteger(d) && d >= 1 && d <= 9 && typeof v === "string" && VALID_COLOR_SET.has(v)) {
+      out[d] = v as SudokuColorId;
+    }
+  }
+  return out;
+}
+
+export function normalizeCell(raw: Partial<SudokuCell> | undefined): SudokuCell {
+  const given = typeof raw?.given === "number" && raw.given >= 1 && raw.given <= 9 ? raw.given : 0;
+  const value = typeof raw?.value === "number" && raw.value >= 1 && raw.value <= 9 ? raw.value : given;
+  const cellColor =
+    typeof raw?.cellColor === "string" && VALID_COLOR_SET.has(raw.cellColor)
+      ? (raw.cellColor as SudokuColorId)
+      : null;
+  return {
+    given,
+    value,
+    notes: sanitizeDigits(raw?.notes),
+    cornerNotes: sanitizeDigits(raw?.cornerNotes),
+    cellColor,
+    noteColors: sanitizeNoteColors(raw?.noteColors),
+  };
+}
+
+export function cloneCell(c: SudokuCell): SudokuCell {
+  return {
+    given: c.given,
+    value: c.value,
+    notes: [...c.notes],
+    cornerNotes: [...(c.cornerNotes ?? [])],
+    cellColor: c.cellColor ?? null,
+    noteColors: { ...(c.noteColors ?? {}) },
+  };
+}
+
 export function cloneCells(cells: SudokuCell[][]): SudokuCell[][] {
-  return cells.map((row) =>
-    row.map((c) => ({
-      given: c.given,
-      value: c.value,
-      notes: [...c.notes],
-    })),
-  );
+  return cells.map((row) => row.map((c) => cloneCell(c)));
 }
 
 export function isValidSudokuState(raw: unknown): raw is SudokuState {
   if (!raw || typeof raw !== "object") return false;
   const s = raw as Partial<SudokuState>;
   return Array.isArray(s.cells) && s.cells.length === 9 && Array.isArray(s.cells[0]) && s.cells[0].length === 9;
+}
+
+/**
+ * Upgrade legacy saved SudokuState payloads to include cornerNotes, coloring, redoHistory, and checkpoints.
+ */
+export function normalizeSudokuState(raw: SudokuState): SudokuState {
+  const normalizeGrid = (grid: SudokuCell[][]): SudokuCell[][] =>
+    Array.from({ length: 9 }, (_, r) =>
+      Array.from({ length: 9 }, (_, c) => normalizeCell(grid?.[r]?.[c])),
+    );
+
+  const history: SudokuSnapshot[] = Array.isArray(raw.history)
+    ? raw.history
+        .filter((h) => h && Array.isArray(h.cells) && h.cells.length === 9)
+        .map((h) => ({ cells: normalizeGrid(h.cells) }))
+    : [];
+
+  const redoHistory: SudokuSnapshot[] = Array.isArray(raw.redoHistory)
+    ? raw.redoHistory
+        .filter((h) => h && Array.isArray(h.cells) && h.cells.length === 9)
+        .map((h) => ({ cells: normalizeGrid(h.cells) }))
+    : [];
+
+  const checkpoints: SudokuCheckpoint[] = Array.isArray(raw.checkpoints)
+    ? raw.checkpoints
+        .filter((cp) => cp && typeof cp.id === "string" && Array.isArray(cp.cells) && cp.cells.length === 9)
+        .map((cp, idx) => {
+          const cells = normalizeGrid(cp.cells);
+          return {
+            id: cp.id,
+            name: typeof cp.name === "string" && cp.name.trim() ? cp.name : `#${idx + 1}`,
+            createdAt: typeof cp.createdAt === "number" ? cp.createdAt : Date.now(),
+            elapsedSeconds: typeof cp.elapsedSeconds === "number" ? cp.elapsedSeconds : 0,
+            filledCount: typeof cp.filledCount === "number" ? cp.filledCount : countFilledCells(cells),
+            cells,
+          };
+        })
+    : [];
+
+  return {
+    cells: normalizeGrid(raw.cells),
+    solution: Array.isArray(raw.solution) && raw.solution.length === 9 ? raw.solution : null,
+    difficulty: raw.difficulty ?? "medium",
+    elapsedSeconds: typeof raw.elapsedSeconds === "number" ? raw.elapsedSeconds : 0,
+    won: Boolean(raw.won),
+    customMode: Boolean(raw.customMode),
+    history,
+    redoHistory,
+    checkpoints,
+  };
 }
 
 // ==================== Fast Bitmask + MRV Backtracking Solver ====================
@@ -193,20 +328,22 @@ export function countSudokuSolutions(input: number[][], limit = 2): number {
   return count;
 }
 
-const TARGET_CLUES: Record<Exclude<SudokuDifficulty, "custom">, number> = {
-  easy: 38,
-  medium: 31,
-  hard: 26,
-  expert: 22,
+const DIFFICULTY_RANK: Record<GradedDifficulty, number> = {
+  easy: 1,
+  medium: 2,
+  hard: 3,
+  expert: 4,
 };
 
-/**
- * Generate a random valid Sudoku puzzle guaranteed to have a unique solution.
- */
-export function generateUniqueSudoku(difficulty: Exclude<SudokuDifficulty, "custom"> = "medium"): SudokuState {
-  const full = solveSudokuGrid(emptyGrid(), true)!;
-  const puzzle = full.map((row) => [...row]);
+const CLUE_RANGES: Record<GradedDifficulty, [number, number]> = {
+  easy: [36, 42],
+  medium: [28, 33],
+  hard: [23, 28],
+  expert: [20, 25],
+};
 
+function digUniquePuzzle(full: number[][], minClues: number): number[][] {
+  const puzzle = full.map((row) => [...row]);
   const positions: [number, number][] = [];
   for (let r = 0; r < 9; r++) {
     for (let c = 0; c < 9; c++) positions.push([r, c]);
@@ -216,11 +353,9 @@ export function generateUniqueSudoku(difficulty: Exclude<SudokuDifficulty, "cust
     [positions[i], positions[j]] = [positions[j], positions[i]];
   }
 
-  const targetClues = TARGET_CLUES[difficulty];
   let clues = 81;
-
   for (const [r, c] of positions) {
-    if (clues <= targetClues) break;
+    if (clues <= minClues) break;
     const backup = puzzle[r][c];
     puzzle[r][c] = 0;
     if (countSudokuSolutions(puzzle, 2) === 1) {
@@ -229,33 +364,76 @@ export function generateUniqueSudoku(difficulty: Exclude<SudokuDifficulty, "cust
       puzzle[r][c] = backup;
     }
   }
+  return puzzle;
+}
 
-  const cells: SudokuCell[][] = puzzle.map((row) =>
-    row.map((v) => ({
-      given: v,
-      value: v,
-      notes: [],
-    })),
-  );
+/**
+ * Generate a random valid Sudoku puzzle guaranteed to have a unique solution
+ * and graded by the actual highest human deduction technique required to solve it.
+ */
+export function generateUniqueSudoku(difficulty: GradedDifficulty = "medium"): SudokuState {
+  const [minClues, maxClues] = CLUE_RANGES[difficulty];
+  const targetRank = DIFFICULTY_RANK[difficulty];
+  const maxAttempts = difficulty === "hard" || difficulty === "expert" ? 80 : 40;
+  const timeBudgetMs = 350;
+  const startTime = Date.now();
+
+  let bestPuzzle: number[][] | null = null;
+  let bestFull: number[][] | null = null;
+  let bestGrade: SudokuGradeResult | null = null;
+  let bestDist = Infinity;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (attempt > 0 && Date.now() - startTime > timeBudgetMs) break;
+
+    const full = solveSudokuGrid(emptyGrid(), true)!;
+    const targetClues = minClues + Math.floor(Math.random() * (maxClues - minClues + 1));
+    const puzzle = digUniquePuzzle(full, targetClues);
+    const grade = gradeSudokuGrid(puzzle);
+
+    if (grade.difficulty === difficulty) {
+      bestPuzzle = puzzle;
+      bestFull = full;
+      bestGrade = grade;
+      break;
+    }
+
+    const dist = Math.abs(DIFFICULTY_RANK[grade.difficulty] - targetRank);
+    if (
+      dist < bestDist ||
+      (dist === bestDist &&
+        bestGrade &&
+        ((difficulty === "hard" || difficulty === "expert")
+          ? grade.score > bestGrade.score
+          : grade.score < bestGrade.score))
+    ) {
+      bestDist = dist;
+      bestPuzzle = puzzle;
+      bestFull = full;
+      bestGrade = grade;
+    }
+  }
+
+  const finalPuzzle = bestPuzzle!;
+  const finalFull = bestFull!;
+  const cells: SudokuCell[][] = finalPuzzle.map((row) => row.map((v) => createEmptyCell(v, v)));
 
   return {
     cells,
-    solution: full,
+    solution: finalFull,
     difficulty,
     elapsedSeconds: 0,
     won: false,
     customMode: false,
     history: [],
+    redoHistory: [],
+    checkpoints: [],
   };
 }
 
 export function createBlankCustomSudoku(): SudokuState {
   const cells: SudokuCell[][] = Array.from({ length: 9 }, () =>
-    Array.from({ length: 9 }, () => ({
-      given: 0,
-      value: 0,
-      notes: [],
-    })),
+    Array.from({ length: 9 }, () => createEmptyCell(0, 0)),
   );
   return {
     cells,
@@ -265,6 +443,8 @@ export function createBlankCustomSudoku(): SudokuState {
     won: false,
     customMode: true,
     history: [],
+    redoHistory: [],
+    checkpoints: [],
   };
 }
 
@@ -334,6 +514,17 @@ export function countFilledCells(cells: SudokuCell[][]): number {
   return n;
 }
 
+export function countDigitOccurrences(cells: SudokuCell[][]): Record<number, number> {
+  const counts: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0 };
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      const v = cells[r][c].given || cells[r][c].value;
+      if (v >= 1 && v <= 9) counts[v]++;
+    }
+  }
+  return counts;
+}
+
 export function parseSudokuString(text: string): number[][] | null {
   const cleaned = text.replace(/[^0-9.]/g, "");
   if (cleaned.length < 81) return null;
@@ -346,9 +537,55 @@ export function parseSudokuString(text: string): number[][] | null {
   return grid;
 }
 
+export function formatSudokuString(grid: number[][], emptyChar: "." | "0" = "."): string {
+  let out = "";
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      const v = grid[r]?.[c] ?? 0;
+      out += v >= 1 && v <= 9 ? String(v) : emptyChar;
+    }
+  }
+  return out;
+}
+
+/**
+ * Remove a placed digit from center & corner marks of all peer cells (same row, col, box).
+ */
+export function removePeerMarks(cells: SudokuCell[][], r: number, c: number, digit: number): void {
+  const pruneCell = (cell: SudokuCell) => {
+    if (cell.notes.includes(digit)) {
+      cell.notes = cell.notes.filter((n) => n !== digit);
+    }
+    if (cell.cornerNotes.includes(digit)) {
+      cell.cornerNotes = cell.cornerNotes.filter((n) => n !== digit);
+    }
+    if (!cell.notes.includes(digit) && !cell.cornerNotes.includes(digit) && cell.noteColors[digit]) {
+      const nextColors = { ...cell.noteColors };
+      delete nextColors[digit];
+      cell.noteColors = nextColors;
+    }
+  };
+
+  for (let i = 0; i < 9; i++) {
+    if (i !== c) pruneCell(cells[r][i]);
+    if (i !== r) pruneCell(cells[i][c]);
+  }
+  const br = Math.floor(r / 3) * 3;
+  const bc = Math.floor(c / 3) * 3;
+  for (let rr = br; rr < br + 3; rr++) {
+    for (let cc = bc; cc < bc + 3; cc++) {
+      if (rr !== r || cc !== c) pruneCell(cells[rr][cc]);
+    }
+  }
+}
+
+/**
+ * Auto-Candidates via set difference: {1..9} - {row} - {col} - {box} for every empty cell.
+ */
 export function computeAutoCandidates(cells: SudokuCell[][]): SudokuCell[][] {
   const next = cloneCells(cells);
   const grid = extractCurrentGrid(next);
+
   for (let r = 0; r < 9; r++) {
     for (let c = 0; c < 9; c++) {
       if (grid[r][c] !== 0) continue;
@@ -369,7 +606,53 @@ export function computeAutoCandidates(cells: SudokuCell[][]): SudokuCell[][] {
         if (!used.has(d)) notes.push(d);
       }
       next[r][c].notes = notes;
+      // Prune stale candidate colors for digits no longer present
+      const validSet = new Set([...notes, ...next[r][c].cornerNotes]);
+      const prunedColors: Record<number, SudokuColorId> = {};
+      for (const [k, v] of Object.entries(next[r][c].noteColors)) {
+        if (validSet.has(Number(k))) prunedColors[Number(k)] = v;
+      }
+      next[r][c].noteColors = prunedColors;
     }
   }
   return next;
+}
+
+export function clearAllMarks(cells: SudokuCell[][]): SudokuCell[][] {
+  const next = cloneCells(cells);
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      next[r][c].notes = [];
+      next[r][c].cornerNotes = [];
+      next[r][c].noteColors = {};
+    }
+  }
+  return next;
+}
+
+export function clearAllColors(cells: SudokuCell[][]): SudokuCell[][] {
+  const next = cloneCells(cells);
+  for (let r = 0; r < 9; r++) {
+    for (let c = 0; c < 9; c++) {
+      next[r][c].cellColor = null;
+      next[r][c].noteColors = {};
+    }
+  }
+  return next;
+}
+
+export function createCheckpoint(
+  cells: SudokuCell[][],
+  elapsedSeconds: number,
+  name: string,
+): SudokuCheckpoint {
+  const cloned = cloneCells(cells);
+  return {
+    id: `cp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+    name,
+    createdAt: Date.now(),
+    elapsedSeconds,
+    filledCount: countFilledCells(cloned),
+    cells: cloned,
+  };
 }
