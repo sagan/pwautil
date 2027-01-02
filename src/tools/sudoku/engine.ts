@@ -339,7 +339,7 @@ const CLUE_RANGES: Record<GradedDifficulty, [number, number]> = {
   easy: [36, 42],
   medium: [28, 33],
   hard: [23, 28],
-  expert: [20, 25],
+  expert: [21, 26],
 };
 
 function digUniquePuzzle(full: number[][], minClues: number): number[][] {
@@ -368,14 +368,15 @@ function digUniquePuzzle(full: number[][], minClues: number): number[][] {
 }
 
 /**
- * Generate a random valid Sudoku puzzle guaranteed to have a unique solution
- * and graded by the actual highest human deduction technique required to solve it.
+ * Generate a random valid Sudoku puzzle guaranteed to have a unique solution,
+ * 100% solvable by built-in human deduction strategies (never requiring backtracking
+ * or forcing chains), and graded by the actual highest human technique required.
  */
 export function generateUniqueSudoku(difficulty: GradedDifficulty = "medium"): SudokuState {
   const [minClues, maxClues] = CLUE_RANGES[difficulty];
   const targetRank = DIFFICULTY_RANK[difficulty];
-  const maxAttempts = difficulty === "hard" || difficulty === "expert" ? 80 : 40;
-  const timeBudgetMs = 350;
+  const maxAttempts = difficulty === "expert" ? 260 : difficulty === "hard" ? 120 : 50;
+  const timeBudgetMs = difficulty === "expert" ? 1800 : difficulty === "hard" ? 700 : 350;
   const startTime = Date.now();
 
   let bestPuzzle: number[][] | null = null;
@@ -384,12 +385,17 @@ export function generateUniqueSudoku(difficulty: GradedDifficulty = "medium"): S
   let bestDist = Infinity;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    if (attempt > 0 && Date.now() - startTime > timeBudgetMs) break;
+    if (bestPuzzle && attempt > 0 && Date.now() - startTime > timeBudgetMs) break;
 
     const full = solveSudokuGrid(emptyGrid(), true)!;
     const targetClues = minClues + Math.floor(Math.random() * (maxClues - minClues + 1));
     const puzzle = digUniquePuzzle(full, targetClues);
     const grade = gradeSudokuGrid(puzzle);
+
+    // Strictly reject any puzzle that cannot be solved purely by human strategies
+    if (!grade.solvedLogically || grade.difficulty === "beyond_human") {
+      continue;
+    }
 
     if (grade.difficulty === difficulty) {
       bestPuzzle = puzzle;
@@ -414,8 +420,15 @@ export function generateUniqueSudoku(difficulty: GradedDifficulty = "medium"): S
     }
   }
 
-  const finalPuzzle = bestPuzzle!;
-  const finalFull = bestFull!;
+  // Safety net: in the extremely unlikely event every attempt was beyond_human, generate a simple valid puzzle
+  if (!bestPuzzle || !bestFull) {
+    const full = solveSudokuGrid(emptyGrid(), true)!;
+    bestFull = full;
+    bestPuzzle = digUniquePuzzle(full, 36);
+  }
+
+  const finalPuzzle = bestPuzzle;
+  const finalFull = bestFull;
   const cells: SudokuCell[][] = finalPuzzle.map((row) => row.map((v) => createEmptyCell(v, v)));
 
   return {

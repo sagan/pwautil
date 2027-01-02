@@ -40,6 +40,7 @@
     removePeerMarks,
     solveSudokuGrid,
     SUDOKU_COLORS,
+    type SudokuCell,
     type SudokuCheckpoint,
     type SudokuColorId,
     type SudokuDifficulty,
@@ -62,6 +63,7 @@
   let createdAt = Date.now();
   let initialized = $state(false);
   let selected = $state<[number, number] | null>(null);
+  let highlightedCandDigit = $state<number>(0);
   let inputMode = $state<InputMode>("value");
   let colorTarget = $state<ColorTarget>("cell");
   let activeColor = $state<SudokuColorId | null>("blue");
@@ -99,14 +101,25 @@
   let filledCount = $derived(countFilledCells(game.cells));
   let digitCounts = $derived(countDigitOccurrences(game.cells));
   let selectedCell = $derived(selected ? game.cells[selected[0]][selected[1]] : null);
-  let selectedVal = $derived.by(() => {
-    if (!selectedCell) return 0;
-    return selectedCell.given || selectedCell.value;
-  });
   let selectedCandidateSet = $derived.by(() => {
     if (!selectedCell || selectedCell.given || selectedCell.value) return new Set<number>();
     return new Set<number>([...selectedCell.notes, ...selectedCell.cornerNotes]);
   });
+  let highlightDigit = $derived.by(() => {
+    if (!selectedCell) return 0;
+    const v = selectedCell.given || selectedCell.value;
+    if (v !== 0) return v;
+    if (highlightedCandDigit !== 0 && selectedCandidateSet.has(highlightedCandDigit)) {
+      return highlightedCandDigit;
+    }
+    return 0;
+  });
+
+  function getCellCandidates(cell: SudokuCell): number[] {
+    if (cell.given || cell.value) return [];
+    if (cell.notes.length === 0 && cell.cornerNotes.length === 0) return [];
+    return Array.from(new Set([...cell.notes, ...cell.cornerNotes])).sort((a, b) => a - b);
+  }
 
   let hasAnyMarks = $derived.by(() => {
     for (let r = 0; r < 9; r++) {
@@ -228,6 +241,7 @@
     clearHint();
     showImport = false;
     selected = null;
+    highlightedCandDigit = 0;
     inputMode = "value";
     const session = startNewGameSessionId(TOOL_ID);
     docId = session.docId;
@@ -240,6 +254,7 @@
     clearToast();
     clearHint();
     selected = null;
+    highlightedCandDigit = 0;
     inputMode = "value";
     const session = startNewGameSessionId(TOOL_ID);
     docId = session.docId;
@@ -306,7 +321,20 @@
   }
 
   function handleCellClick(r: number, c: number) {
+    const wasSelected = selected !== null && selected[0] === r && selected[1] === c;
     selected = [r, c];
+
+    const cell = game.cells[r][c];
+    const cands = getCellCandidates(cell);
+    if (cands.length === 0) {
+      highlightedCandDigit = 0;
+    } else if (wasSelected) {
+      const idx = cands.indexOf(highlightedCandDigit);
+      highlightedCandDigit = cands[(idx + 1) % cands.length];
+    } else {
+      highlightedCandDigit = cands[0];
+    }
+
     if (!game.customMode && !game.won && inputMode === "color" && colorTarget === "cell") {
       applyCellColorAt(r, c, activeColor);
     }
@@ -562,6 +590,7 @@
     showHintExplain = false;
     if (hint.primaryCells.length > 0) {
       selected = [...hint.primaryCells[0]];
+      highlightedCandDigit = 0;
     }
     playFlagSound();
   }
@@ -715,10 +744,10 @@
 
     if (!selected) return;
     const [r, c] = selected;
-    if (e.key === "ArrowUp") { selected = [(r + 8) % 9, c]; e.preventDefault(); return; }
-    if (e.key === "ArrowDown") { selected = [(r + 1) % 9, c]; e.preventDefault(); return; }
-    if (e.key === "ArrowLeft") { selected = [r, (c + 8) % 9]; e.preventDefault(); return; }
-    if (e.key === "ArrowRight") { selected = [r, (c + 1) % 9]; e.preventDefault(); return; }
+    if (e.key === "ArrowUp") { selected = [(r + 8) % 9, c]; highlightedCandDigit = 0; e.preventDefault(); return; }
+    if (e.key === "ArrowDown") { selected = [(r + 1) % 9, c]; highlightedCandDigit = 0; e.preventDefault(); return; }
+    if (e.key === "ArrowLeft") { selected = [r, (c + 8) % 9]; highlightedCandDigit = 0; e.preventDefault(); return; }
+    if (e.key === "ArrowRight") { selected = [r, (c + 1) % 9]; highlightedCandDigit = 0; e.preventDefault(); return; }
     if (e.key === "Backspace" || e.key === "Delete" || e.key === "0") {
       clearSelectedCell();
       e.preventDefault();
@@ -912,7 +941,7 @@
                 selected[1] === c ||
                 (Math.floor(selected[0] / 3) === Math.floor(r / 3) &&
                   Math.floor(selected[1] / 3) === Math.floor(c / 3)))}
-            {@const isSameNum = selectedVal !== 0 && val === selectedVal && !isSel}
+            {@const isSameNum = highlightDigit !== 0 && val === highlightDigit && !isSel}
             {@const isConflict = conflicts.has(`${r},${c}`)}
             {@const isHintPrimary = hintPrimarySet.has(`${r},${c}`)}
             {@const isHintSecondary = !isHintPrimary && hintSecondarySet.has(`${r},${c}`)}
@@ -949,7 +978,7 @@
                     {@const nColor = cell.noteColors[n]}
                     <span
                       class="corner-mark pos-{Math.min(idx, 8)}"
-                      class:note-highlight={selectedVal !== 0 && n === selectedVal}
+                      class:note-highlight={highlightDigit !== 0 && n === highlightDigit}
                       data-note-color={nColor ?? undefined}
                     >
                       {n}
@@ -962,7 +991,7 @@
                       {@const nColor = cell.noteColors[n]}
                       <span
                         class="note-digit"
-                        class:note-highlight={selectedVal !== 0 && n === selectedVal}
+                        class:note-highlight={highlightDigit !== 0 && n === highlightDigit}
                         data-note-color={nColor ?? undefined}
                       >
                         {n}
@@ -1768,6 +1797,12 @@
     color: var(--primary);
     font-weight: 800;
     background: color-mix(in srgb, var(--primary) 16%, transparent);
+  }
+
+  .sd-cell.selected .note-digit.note-highlight:not([data-note-color]),
+  .sd-cell.selected .corner-mark.note-highlight:not([data-note-color]) {
+    color: var(--primary-text);
+    background: var(--primary);
   }
 
   /* Candidate Coloring Pills */
